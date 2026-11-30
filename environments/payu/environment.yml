@@ -19,3 +19,4 @@ dependencies:
   - mnctools
   - addmeta
   - hpcpy
+  - access-nri-intake>=1.8.0

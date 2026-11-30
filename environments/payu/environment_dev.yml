@@ -20,3 +20,4 @@ dependencies:
   - hpcpy
   - pip:
     - git+https://github.com/payu-org/payu.git@master
+  - access-nri-intake>=1.8.0
