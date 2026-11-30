@@ -6,7 +6,6 @@ deployment:
   - '.github/workflows/deploy_module.yml'
   - '.github/workflows/deploy_to_staging.yml'
   - '!.github/actions/set_message/**'
-  - 'deployment_filters.yml'
 # Files related to containers
 containers:
   - 'defaults/container/**'
