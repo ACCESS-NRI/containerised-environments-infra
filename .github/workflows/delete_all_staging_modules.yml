@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       all-hpc-targets: ${{ steps.get-all-hpc-targets.outputs.all-hpc-targets }}
+      hpc_targets_filename: ${{ vars.HPC_TARGETS_FILENAME }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -21,7 +22,7 @@ jobs:
         run: |
           # Find all `hpc_targets` files (defaults and overrides)
           mapfile -t hpc_targets_files < <(
-            find defaults environments/*/overrides -type f -name hpc_targets
+            find defaults environments/*/overrides -type f -name $hpc_targets_filename
           )
           # Get all unique HPC targets from the files and set them as a JSON array
           targets=$(
@@ -67,9 +68,9 @@ jobs:
           target-name: ${{ matrix.hpc-target }}
           user: ${{ secrets.USER }}
           host: ${{ secrets.HOST }}
-          host-data: ${{ secrets.HOST_DATA || secrets.HOST }}
           ssh-key: ${{ secrets.SSH_KEY }}
           ssh-key-passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          token: ${{ secrets.REPO_CONTENT_READ_TOKEN }}
     
       - name: Delete all staging files
         # The hpc SSH alias is set in the setup-ssh action called in the set_up_hpc_target action.
