@@ -5,18 +5,19 @@ channels:
   - nodefaults
 dependencies:
   - python=3.12
-  - f90nml
-  - nco
-  - pytest
-  - xarray
-  - mule
-  - um2nc<2
-  - accessnri::yamanifest
-  - netcdf4=*=nompi_*
+  - access-nri-intake>=1.8.0
+  - addmeta
   - experiment-generator
   - experiment-runner
-  - mnctools
-  - addmeta
+  - f90nml
   - hpcpy
+  - mnctools
+  - mule
+  - nco
+  - netcdf4=*=nompi_*
+  - pytest
+  - um2nc<2
+  - xarray
+  - accessnri::yamanifest
   - pip:
     - git+https://github.com/payu-org/payu.git@master
