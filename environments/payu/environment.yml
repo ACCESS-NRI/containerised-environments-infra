@@ -19,10 +19,4 @@ dependencies:
   - pytest
   - um2nc<2
   - xarray
-  - accessnri::yamanifest
-  
-  
-  
-  
-  
-  
+  - accessnri::yamanifest  
