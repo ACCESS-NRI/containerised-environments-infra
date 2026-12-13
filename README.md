@@ -18,6 +18,7 @@ module load ...
   - [DEVELOPMENT modules for PRODUCTION](#development-modules-for-production)
 - [How to release a new STABLE module](#how-to-release-a-new-stable-module)
 - [How to release a new DEVELOPMENT module](#how-to-release-a-new-development-module)
+- [How to deprecate, archive, delete or restore a module version](#how-to-deprecate-archive-delete-or-restore-a-module-version)
 - [Pull Requests](#pull-requests)
   - [Opened or updated Pull Requests](opened-or-updated-pull-requests)
   - [Closed Pull Requests](closed-pull-requests)
@@ -93,6 +94,29 @@ Click **Run workflow** and provide:
    - The environment name (as it appears in the [`environments/`](environments/) folder)
 
 <img src=".github/.readme_assets/release_dev_env.png" width="600">
+
+## How to deprecate, archive, delete or restore a module version
+
+To change the state of an active STABLE PRODUCTION module version (e.g., because it is affected by a bug), trigger the [`update_module_version.yml`](https://github.com/ACCESS-NRI/containerised-environments-infra/actions/workflows/update_module_version.yml) GitHub Actions workflow:
+
+Click **Run workflow** and provide:
+   - The module name (e.g., `payu`)
+   - The module version (e.g., `1.3.5_0`)
+   - The action to perform (see below)
+
+| Action | Module load behaviour | Shown in `module avail`? | Files | Reversible? |
+|---|---|---|---|---|
+| `deprecate` | Module loads with a deprecation message | Yes | Kept | Yes (manually remove deprecation message) |
+| `archive` | Module does not load. A message is printed instead | No | Archived into a `.tar.gz` file | Yes (`restore`) |
+| `delete` | Module does not load. A message is printed instead | No | Permanently deleted (including any archive) | **No** |
+| `restore` | Reverts `archive` | | | |
+
+Allowed transitions: an active version can be deprecated, archived or deleted; a deprecated version can be archived or deleted; an archived version can be deleted or restored (restoring brings it back as an active version).
+
+> [!NOTE]
+> - The current `default` version of a module cannot be archived or deleted. Release a newer version first.
+> - Archived and deleted versions are hidden from `module avail` (only if Environment Modules version on the HPC >= 4.6). They can still be referenced by their full name (e.g., `module load payu/1.3.5_0`), which prints a message explaining that the version was archived/deleted.
+> - A version that was archived or deleted cannot be deployed again with the same exact version.
 
 ## Pull Requests
 
