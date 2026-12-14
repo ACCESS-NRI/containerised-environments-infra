@@ -26,6 +26,17 @@ if [[ -d "$APP_VERSION_DIR" ]]; then
     echo "Error! Module version '$MODULE_NAME/$MODULE_VERSION' already exists." >&2
     exit 1
 fi
+# Make sure the module version has never been released before.
+# Also if it was released but has then been archived or deleted, we do not allow re-deploying the same version.
+# Only for DEVELOPMENT envs in PRODUCTION
+if [[ "$MODULE_TYPE" == DEVELOPMENT ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    state=$(get_version_state "$MODULE_VERSION")
+    if [[ -n "$state" ]]; then
+        msg="Error! Module version '$MODULE_NAME/$MODULE_VERSION' was previously deployed and is now $state. Deploy a different version."
+        echo "$msg" >&2
+        exit 1
+    fi
+fi
 # Create a trap function that would delete the module version related files
 # in case the script fails
 cleanup_env() {
@@ -65,16 +76,6 @@ create_hpc_target_deployment_info() {
 }
 # We use the TRAP_PRIORITY_BEFORE_LAST trap priority so this step runs right before any cleanup steps (that use TRAP_PRIORITY_LAST)
 register_exit_trap_cmd create_hpc_target_deployment_info "$TRAP_PRIORITY_BEFORE_LAST"
-
-### CREATE JINJA2 ENVIRONMENT 
-# Create a jinja2 environment for build-time templating
-"$MAMBA_EXE" create \
-    -y \
-    --prefix "$J2_ENV" \
-    --no-rc \
-    -c conda-forge \
-    -c nodefaults \
-    jinja2
 
 ### UPDATE CONTAINER IMAGE
 container_image=$(
@@ -247,11 +248,20 @@ echo "Environment binaries linked to launcher script"
 source "$INFRA_SCRIPTS_DIR/generate_env_lock.sh"
 echo "Environment lock created to: '$ENV_LOCK_FILE_PATH'"
 
-### CLEANUP OLDEST DEVELOPMENT ENV FOR PRODUCTION
-source "$INFRA_SCRIPTS_DIR/cleanup_old_dev_module.sh"
+### CLEANUP OLDEST DEVELOPMENT ENV
+# Only for DEVELOPMENT modules for PRODUCTION
+if [[ "$MODULE_TYPE" == DEVELOPMENT ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    source "$INFRA_SCRIPTS_DIR/cleanup_old_dev_module.sh"
+fi
 
 ### ENSURE RIGHT PERMISSIONS
 set_perms "$APP_VERSION_DIR"
+
+### SET ACTIVE VERSION
+# Only for STABLE modules for PRODUCTION
+if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    update_version_state "$MODULE_VERSION" "active"
+fi
 
 ### EXPORT ENV VARIABLES FOR HPC TARGET DEPLOYMENT INFO JSON (update_hpc_target_deployment_info trap function)
 # MODULE_USAGE_INSTRUCTIONS

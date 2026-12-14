@@ -212,3 +212,33 @@ function render_j2_template() {
     "$template_file" \
     "$output_file"
 }
+
+function get_version_state() {
+    # Returns the state of a released version from the current module's VERSIONS_FILE.
+    # If the version is found, it returns its state (active, archived or deleted).
+    local version="$1"
+    if [[ ! -f "$VERSIONS_FILE" ]]; then
+        echo "Versions file '$VERSIONS_FILE' not found." >&2
+        return 1
+    fi
+    # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
+    awk -v v="$version" '$1 "" == v "" { print $2; exit }' "$VERSIONS_FILE"
+}
+
+function update_version_state() {
+    # Add or update the current module's VERSIONS_FILE with the provided version ($1) and state ($2).
+    local version="$1"
+    local state="$2"
+    local tmp
+    touch "$VERSIONS_FILE"
+    # Create a temporary file to avoid overwriting the original if anything goes wrong during the update process.
+    tmp=$(mktemp)
+    register_exit_trap_cmd "rm -f $tmp" $TRAP_PRIORITY_LAST
+    # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
+    awk -v v="$version" -v s="$state" \
+        '$1 "" == v "" { print v, s; found = 1; next }
+            { print } END { if (!found) print v, s }' \
+        "$VERSIONS_FILE" > "$tmp" \
+        && mv "$tmp" "$VERSIONS_FILE"
+    
+}
