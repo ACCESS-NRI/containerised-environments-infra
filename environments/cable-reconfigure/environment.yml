@@ -1,0 +1,7 @@
+name: cable-reconfigure
+channels:
+  - accessnri
+  - conda-forge
+  - nodefaults
+dependencies:
+  - reconfigure-cable
