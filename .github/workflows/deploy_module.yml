@@ -338,7 +338,7 @@ jobs:
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export DEPLOYMENT_STAGE=PRODUCTION
-            export IS_DEPLOYMENT=false
+            export IS_DEPLOYMENT=true
             export JOB_NAME_PREFIX='${{ env.UPDATE_MODULE_ACTION }}'
             # Update module version
             "$INFRA_SCRIPTS_DIR/update_module_version.sh" ${{ env.UPDATE_MODULE_ACTION }}

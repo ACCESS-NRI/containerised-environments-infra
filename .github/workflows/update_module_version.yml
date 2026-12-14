@@ -1,0 +1,59 @@
+name: Update module version
+description: |
+  Changes the state of a module version.
+  The following actions are available:
+    deprecate  The modulefile is updated to print a deprecation message when loaded.
+               The module still loads and still appears in `module avail`.
+
+    archive    All the files of the module version (listed in its files manifest) are packed
+               into a tarball within the ARCHIVED_ENVS_DIR directory, together with a copy of the
+               files manifest (mapping the archived files to their original locations).
+               The original files are then deleted and the modulefile is replaced by a stub
+               that only prints a message and does not load anything.
+               The version is hidden from `module avail`.
+ 
+    delete     All the files of the module version (or its archive tarball, if the version is
+               archived) are permanently deleted, and the modulefile is replaced by a stub
+               that only prints a message and does not load anything.
+               The version is hidden from `module avail`.
+ 
+    restore    Reverts an `archive` action. All files are extracted back to their original
+               location, and the archive tarball is deleted. The restored version is active:
+               if it was deprecated before being archived, its deprecation notice is kept.
+               Deleted versions cannot be restored. Deprecations cannot be reverted with this
+               action: they can only be reverted manually on the HPC system.
+
+  For details, see the `infrastructure/scripts/update_module_version.sh` script.
+
+on:
+  workflow_dispatch:
+    inputs:
+      module-name:
+        description: "Name of the module (e.g., payu)."
+        required: true
+        type: string
+      module-version:
+        description: "Version of the module (e.g., 1.3.5_0)."
+        required: true
+        type: string
+      action:
+        description: "Action to perform on the module version."
+        required: true
+        type: choice
+        options:
+          - deprecate
+          - archive
+          - delete
+          - restore
+
+jobs:
+  update-module-version:
+    uses: $/.github/workflows/deploy_module.yml
+    with:
+      name: ${{ inputs.module-name }}
+      version: ${{ inputs.module-version }}
+      staging: false
+      production: false
+      update_action: ${{ inputs.action }}
+      is_stable: true
+    secrets: inherit

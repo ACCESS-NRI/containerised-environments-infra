@@ -77,9 +77,33 @@ export FILES_MANIFEST_PATH="$APP_VERSION_DIR/$FILES_MANIFEST_NAME"
 export ACTIVATION_SCRIPT_PATH="$APP_VERSION_DIR/env_activation.sh"
 # Path of the default environment activation script within the repository
 export REPO_ACTIVATION_SCRIPT_PATH="$default_scripts_dir/env_activation.sh.j2"
+# Full path of the directory where all module files will be stored
+export ALL_MODULES_DIR="$BASE_DIR/modules"
+# Full path of the directory where the specific module will be stored
+export MODULE_DIR="$ALL_MODULES_DIR/$MODULE_NAME"
+# Full path of the modulefile
+export MODULE_FILE_PATH="$MODULE_DIR/$MODULE_VERSION"
+# Full path of the .modulerc file
+export MODULERC_FILE_PATH="$MODULE_DIR/.modulerc"
+# Path to the default modules directory within the repository
+export REPO_MODULES_DIR="$DEFAULTS_DIR/modules"
+# Path to the default modulefile within the repository
+export REPO_MODULE_FILE_PATH="$REPO_MODULES_DIR/modulefile.j2"
+# Path to the default .modulerc template within the repository
+export REPO_MODULERC_FILE_PATH="$REPO_MODULES_DIR/.modulerc.j2"
+# File which lists all versions of a module that have been released, each together with its state 
+# (active, archived, or deleted). Each line is in the form `<version> <state>`
+export VERSIONS_FILE="$MODULE_DIR/versions"
+# Directory where archived module versions are stored
+export ARCHIVED_ENVS_DIR="$containerised_envs_root_dir/archived_envs/$MODULE_NAME"
+# Gzip-compressed tarball containing all the files of an archived module version
+export ARCHIVE_TAR_PATH="$ARCHIVED_ENVS_DIR/$MODULE_VERSION.tar.gz"
+# Copy of the files manifest of an archived module version, mapping the archived files
+# to their original location (also included in the tarball)
+export ARCHIVE_MANIFEST_PATH="$ARCHIVED_ENVS_DIR/$MODULE_VERSION.$FILES_MANIFEST_NAME"
 
 ### Logic that runs only if a deployment is taking place
-if [[ "${IS_DEPLOYMENT:-true}" == true ]]; then
+if [[ "$IS_DEPLOYMENT" == true ]]; then
     # Create base directory if not present
     mkdir -pv "$BASE_DIR"
 
@@ -121,20 +145,6 @@ if [[ "${IS_DEPLOYMENT:-true}" == true ]]; then
     # Temporary directory where the environment is created
     export TEMP_ENV_DIR="${TEMP_WORKING_DIR}${INTERNAL_ENV_DIR}"
 
-    # Full path of the directory where all module files will be stored
-    export ALL_MODULES_DIR="$BASE_DIR/modules"
-    # Full path of the directory where the specific module will be stored
-    export MODULE_DIR="$ALL_MODULES_DIR/$MODULE_NAME"
-    # Full path of the modulefile
-    export MODULE_FILE_PATH="$MODULE_DIR/$MODULE_VERSION"
-    # Full path of the .modulerc file
-    export MODULERC_FILE_PATH="$MODULE_DIR/.modulerc"
-    # Path to the default modules directory within the repository
-    export REPO_MODULES_DIR="$DEFAULTS_DIR/modules"
-    # Path to the default modulefile within the repository
-    export REPO_MODULE_FILE_PATH="$REPO_MODULES_DIR/modulefile.j2"
-    # Path to the default .modulerc file within the repository
-    export REPO_MODULERC_FILE_PATH="$REPO_MODULES_DIR/.modulerc.j2"
 
 
     # Path to the bin directory where all the containerised environment binaries are stored
@@ -217,9 +227,16 @@ if [[ "${IS_DEPLOYMENT:-true}" == true ]]; then
         MAMBA_EXE="$mamba_temp_exe"
     fi
     echo "Using micromamba executable: $MAMBA_EXE"
-    # jinja2 environment for build-time templating
+    # Create jinja2 environment for build-time templating
     export J2_ENV="$TEMP_WORKING_DIR/jinja2_env"
-    
+    "$MAMBA_EXE" create \
+        -y \
+        --prefix "$J2_ENV" \
+        --no-rc \
+        -c conda-forge \
+        -c nodefaults \
+        jinja2
+
     # Set ENV_PROMPT_MODIFIER
     export ENV_PROMPT_MODIFIER="${ENV_PROMPT_MODIFIER:-"($MODULE_NAME/$MODULE_VERSION)"}"
 
