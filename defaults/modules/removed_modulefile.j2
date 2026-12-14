@@ -1,0 +1,26 @@
+{#- 
+  This jinja2 template is rendered within the build_and_deploy.sh script.
+  This is the modulefile that is deployed when a module version is archived or deleted through
+  the `update_module_version.yml` workflow.
+  It prints an explanatory message and exits with an error, so the module is never loaded.
+-#}
+#%Module1.0
+
+set removal_status {{ env["REMOVAL_STATUS"] }}
+
+set module_fullname [module-info name]
+lassign [split $module_fullname /] module_name module_version
+
+# Set module description
+module-whatis "Version $removal_status"
+
+set removal_message "The $module_fullname module version has been $removal_status and can no longer be loaded. Please use a different version.
+To check all available versions, run:
+
+module avail $module_name"
+
+if {[module-info mode load]} {
+    puts stderr $removal_message
+    # Abort the evaluation of this modulefile, so the module does not get loaded
+    error {}
+}
