@@ -6,48 +6,86 @@ module-version {{ env["MODULE_NAME"] }}/{{ env["MODULE_VERSION"] }} dev
 {% else -%}
 module-version {{ env["MODULE_NAME"] }}/{{ env["MODULE_VERSION"] }} default
 
-# Set aliases for `<no_num_version>_NUM` version formats.
-# For modulefiles versioned as "<no_num_version>_NUM" (NUM starting from 0 and increasing)
-# <no_num_version> can be any string (e.g. "1.3.0", "1.4", "2024.01.01"). 
-# Rather than hardcoding a version, this block dynamically scans
-# the modulefiles present alongside this .modulerc so that, without ever needing to edit this
-# file when a new version is released:
-#   - "module load {{ env["MODULE_NAME"] }}/<no_num_version>" loads the highest NUM available for
-#     that <no_num_version>.
-#     For example, if the {{ env["MODULE_NAME"] }} module versions "1.3.0_0", "1.3.0_1" and "1.3.0_2" exist,
+    {% if env["DEPLOYMENT_STAGE"] == "PRODUCTION" -%}
+# Information on the released versions of the module is taken from the versions file, which lists
+# each released version together with its state, one per line, in the form `<version> <state>`
+# (<state> being one of `active`, `archived` or `deleted`).
+# The versions file is read every time this .modulerc is evaluated, so any change to the state of a
+# version (e.g., a new version released, or a version archived, restored or deleted) takes effect
+# immediately, without the need to re-render this .modulerc.
+set versions_file {{ '{' }}{{ env["VERSIONS_FILE"] }}{{ '}' }}
+
+# Collect the active and removed (archived or deleted) versions from the versions file.
+# If the versions file does not exist or cannot be read, a warning is printed and
+# no version gets hidden and no alias gets set.
+set active_versions [list]
+set removed_versions [list]
+set versions_file_warning "Archived and deleted versions of the '{{ env["MODULE_NAME"] }}' module\
+    are not hidden and version aliases are not set."
+if {![file exists $versions_file]} {
+    puts stderr "Warning: versions file '$versions_file' not found. $versions_file_warning"
+} elseif {[catch {open $versions_file r} fh]} {
+    # If `open` fails, `fh` contains the error message (which includes the file path)
+    puts stderr "Warning: cannot read versions file: $fh. $versions_file_warning"
+} else {
+    foreach line [split [read $fh] "\n"] {
+        # Lines that are not in the `<version> <state>` format are skipped
+        if {![regexp {^(\S+)\s+(\S+)$} $line -> version state]} {
+            continue
+        }
+        # Add the version to the appropriate list based on its state
+        switch -- $state {
+            active { lappend active_versions $version }
+            archived - deleted { lappend removed_versions $version }
+        }
+    }
+    close $fh
+}
+
+# Hide removed (archived or deleted) versions from `module avail`.
+# Hidden versions can still be loaded using their full name (e.g., `module load <name>/<version>`),
+# which evaluates their stub modulefile and prints a message explaining why the version was removed.
+# `module-hide` is only available in Environment Modules >= 4.6: with older versions, removed
+# versions are still listed in `module avail`.
+if {[llength [info commands module-hide]] > 0} {
+    foreach version $removed_versions {
+        module-hide {{ env["MODULE_NAME"] }}/$version
+    }
+}
+
+# Set aliases for `<main_version>_NUM` version formats (e.g., "1.3.0_0", "2026.01.1_1", "anyversion_2"),
+# with NUM starting from 0 and increasing and <main_version> being any string.
+# Only active versions are considered, so archived and deleted versions are never aliased:
+#   - "module load {{ env["MODULE_NAME"] }}/<main_version>" loads the highest NUM among the active
+#     versions for that <main_version>.
+#     For example, if the {{ env["MODULE_NAME"] }} module versions "1.3.0_0", "1.3.0_1" and "1.3.0_2" are active,
 #     running `module load {{ env["MODULE_NAME"] }}/1.3.0` resolves to loading version "1.3.0_2".
-#   - "module load {{ env["MODULE_NAME"] }}/<no_num_version>_NUM" keeps working as-is, since it
+#     If "1.3.0_2" then gets archived, `module load {{ env["MODULE_NAME"] }}/1.3.0` resolves to "1.3.0_1".
+#   - "module load {{ env["MODULE_NAME"] }}/<main_version>_NUM" keeps working as-is, since it
 #     loads the real modulefile directly.
 
-# Get this file's path
-if {[info exists ModulesCurrentModulefile]} {
-    set modroot [file dirname $ModulesCurrentModulefile]
-} else {
-    set modroot [file dirname [info script]]
-}
+# Set regex pattern for version format (`<main_version>_NUM`)
+set version_pattern {^(.+)_([0-9]+)$}
+# Set dictionary to store the highest active NUM for each `<main_version>`
+# (e.g. `1.2.3` -> `2`, if `1.2.3_0`, `1.2.3_1` and `1.2.3_2` are active)
+set latest_nums [dict create]
 
-# Set regex pattern for version format (`<no_num_version>_NUM`)
-set version_pattern {^(.*)?_([0-9]+)$}
-# Set dictionary to store modulefiles with same `<no_num_version>` but different NUM (e.g. `1.2.3_0`, `1.2.3_1` and `1.2.3_2`)
-set all_versions [dict create]
-
-# Loop through all modulefiles
-foreach modfile [glob -nocomplain -tails -directory $modroot -- *] {
-    # If the modulefile name doesn't match the `<no_num_version>_NUM` format, it is skipped
-    if {![regexp $version_pattern $modfile -> no_num_version num]} {
+# Loop through all active versions
+foreach version $active_versions {
+    # If the version doesn't match the `<main_version>_NUM` format, it is skipped
+    if {![regexp $version_pattern $version -> main_version num]} {
         continue
     }
-
-    # Track the highest NUM seen so far for this `no_num_version`. 
-    # Update `all_versions` only if this is the first time we've seen `no_num_version`, or if the current
-    # modulefile's NUM exceeds the highest NUM recorded for it so far.
-    if {![dict exists $all_versions $no_num_version] || $num > [dict get $all_versions $no_num_version]} {
-        dict set all_versions $no_num_version $num
+    # Update `latest_nums` only if this is the first time we've seen `main_version`, or if the
+    # current version's NUM exceeds the highest NUM recorded for it so far.
+    if {![dict exists $latest_nums $main_version] || $num > [dict get $latest_nums $main_version]} {
+        dict set latest_nums $main_version $num
     }
 }
 
-# Set version alias for each $no_num_version in the $all_versions dictionary
-dict for {no_num_version num} $all_versions {
-    module-version {{ env["MODULE_NAME"] }}/${no_num_version}_${num} $no_num_version
+# Set version alias for each $main_version in the $latest_nums dictionary
+dict for {main_version num} $latest_nums {
+    module-version {{ env["MODULE_NAME"] }}/${main_version}_${num} $main_version
 }
+    {% endif -%}
 {% endif -%}
