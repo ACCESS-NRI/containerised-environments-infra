@@ -237,9 +237,9 @@ function restore_archived() {
     fi
     # Extract all the files from the archive tarball to their original location, keeping their original permissions
     tar --extract --gzip --file "$ARCHIVE_TAR_PATH" --directory / --same-permissions
+    restore_deprecated
     # Delete the tar archive
     rm -vf "$ARCHIVE_TAR_PATH"
-    restore_deprecated
 }
 
 function restore_deprecated() {
