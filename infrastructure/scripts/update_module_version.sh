@@ -81,12 +81,6 @@ if [[ "$MODULE_VERSION" == "$default_version" ]]; then
     exit 1
 fi
 
-# First and last lines of the deprecation notice block (see the deprecation notice file in the repository).
-# The `deprecate` action adds the block to the modulefile, and the `restore` action uses these
-# lines to find and remove it. They must match the first and last lines of the deprecation notice file.
-deprecation_notice_start='# >>> deprecation notice >>>'
-deprecation_notice_end='# <<< deprecation notice <<<'
-
 # Get default or overrides removed modulefile and deprecation notice from the repository
 removed_modulefile=$(
     get_overrides_or_defaults "$REPO_REMOVED_MODULE_FILE_PATH" \
@@ -96,6 +90,12 @@ deprecation_notice_file=$(
     get_overrides_or_defaults "$REPO_DEPRECATION_NOTICE_FILE_PATH" \
     "No deprecation notice '${REPO_DEPRECATION_NOTICE_FILE_PATH#$DEFAULTS_DIR/}' found in the repository's defaults or environment overrides."
 )
+
+# First and last lines of the deprecation notice block (see the deprecation notice file in the repository).
+# The `deprecate` action adds the block to the modulefile, and the `restore` action uses these
+# lines to find and remove it. They must match the first and last lines of the deprecation notice file.
+deprecation_notice_start=$(head -n1 "$deprecation_notice_file")
+deprecation_notice_end=$(tail -n1 "$deprecation_notice_file")
 
 ### Actions
 function deprecate() {
