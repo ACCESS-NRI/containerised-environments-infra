@@ -49,15 +49,6 @@ fi
 # for the job to end
 exec &> "$JOB_LOG_FILE"
 
-# Sanity check on the input parameters
-if [[ "$#" -gt 1 ]]; then
-    error "too many parameters."
-    exit 1
-elif [[ "$#" -eq 0 ]]; then
-    error "missing parameter."
-    exit 1
-fi
-
 available_actions=(
     deprecate
     archive
@@ -65,18 +56,16 @@ available_actions=(
     restore
 )
 
-update_module_action="$1"
-
-# Check update_module_action
+# Check UPDATE_MODULE_ACTION
 is_valid_action=false
 for action in "${available_actions[@]}"; do
-    if [[ "$update_module_action" == "$action" ]]; then
+    if [[ "$UPDATE_MODULE_ACTION" == "$action" ]]; then
         is_valid_action=true
         break
     fi
 done
 if [[ "$is_valid_action" != true ]]; then
-    echo "Invalid action '$update_module_action'. Must be one of: ${available_actions[*]}" >&2
+    echo "Invalid action '$UPDATE_MODULE_ACTION'. Must be one of: ${available_actions[*]}" >&2
     exit 1
 fi
 
@@ -285,10 +274,10 @@ function restore_deprecated() {
 state=$(get_version_state)
 echo "'$MODULE_FULL_NAME' module version current state: $state"
 
-export REMOVAL_STATUS="${update_module_action}d"
+export REMOVAL_STATUS="${UPDATE_MODULE_ACTION}d"
 # Run the action function corresponding to the requested action
 for action in "${available_actions[@]}"; do
-    if [[ "$update_module_action" == "$action" ]]; then
+    if [[ "$UPDATE_MODULE_ACTION" == "$action" ]]; then
         "$action"
         break
     fi

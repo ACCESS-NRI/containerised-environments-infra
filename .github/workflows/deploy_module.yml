@@ -340,7 +340,8 @@ jobs:
             export DEPLOYMENT_STAGE=PRODUCTION
             export IS_DEPLOYMENT=true
             export JOB_NAME_PREFIX='${{ env.UPDATE_MODULE_ACTION }}'
-            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/update_module_version.sh" ${{ env.UPDATE_MODULE_ACTION }}
+            export UPDATE_MODULE_ACTION='${{ env.UPDATE_MODULE_ACTION }}' # Needed in the update_module_version.sh script to determine the action to perform
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/update_module_version.sh"
           HPC_SSH_EOF
     
       # Delete the temporary exchange directory that we created on the HPC system
