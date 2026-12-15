@@ -49,6 +49,9 @@ fi
 # for the job to end
 exec &> "$JOB_LOG_FILE"
 
+# Set configuration env variables
+source "$INFRA_SCRIPTS_DIR/install_config.sh"
+
 available_actions=(
     deprecate
     archive
@@ -68,9 +71,6 @@ if [[ "$is_valid_action" != true ]]; then
     echo "Invalid action '$UPDATE_MODULE_ACTION'. Must be one of: ${available_actions[*]}" >&2
     exit 1
 fi
-
-# Set configuration env variables
-source "$INFRA_SCRIPTS_DIR/install_config.sh"
 
 # The default version of a module cannot be updated.
 # Check that the selected version is not the default symbolic version
