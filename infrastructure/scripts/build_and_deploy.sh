@@ -28,8 +28,8 @@ if [[ -d "$APP_VERSION_DIR" ]]; then
 fi
 # Make sure the module version has never been released before.
 # Also if it was released but has then been archived or deleted, we do not allow re-deploying the same version.
-# Only for DEVELOPMENT envs in PRODUCTION
-if [[ "$MODULE_TYPE" == DEVELOPMENT ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+# Only for STABLE envs in PRODUCTION
+if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
     state=$(get_version_state)
     if [[ -n "$state" ]]; then
         error "module version '$MODULE_FULL_NAME' was previously deployed and is now $state. Deploy a different version."
@@ -62,6 +62,13 @@ fi
 mkdir -pv "$ENV_BIN_DIR"
 mkdir -pv "$(dirname "$TEMP_ENV_DIR")"
 
+### SET ACTIVE VERSION
+# Set a trap command to update the version state to active
+# Only for STABLE modules for PRODUCTION
+if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    # We use the TRAP_PRIORITY_BEFORE_LAST trap priority so this step runs right before any cleanup steps (that use TRAP_PRIORITY_LAST)
+    register_exit_trap_cmd 'update_version_state active' "$TRAP_PRIORITY_BEFORE_LAST"
+fi
 
 ### CREATE HPC TARGET DEPLOYMENT INFO JSON
 # Set a trap function to create the HPC target deployment info JSON when the script exits
@@ -254,12 +261,6 @@ fi
 
 ### ENSURE RIGHT PERMISSIONS
 set_perms "$APP_VERSION_DIR"
-
-### SET ACTIVE VERSION
-# Only for STABLE modules for PRODUCTION
-if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
-    update_version_state "active"
-fi
 
 ### EXPORT ENV VARIABLES FOR HPC TARGET DEPLOYMENT INFO JSON (update_hpc_target_deployment_info trap function)
 # MODULE_USAGE_INSTRUCTIONS
