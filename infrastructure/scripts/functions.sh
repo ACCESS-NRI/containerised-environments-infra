@@ -248,6 +248,7 @@ function update_version_state() {
     local state="$1"
     local tmp
     touch "$VERSIONS_FILE"
+    set_perms "$VERSIONS_FILE"
     # Create a temporary file to avoid overwriting the original if anything goes wrong during the update process.
     tmp=$(mktemp_with_cleanup)
     # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
