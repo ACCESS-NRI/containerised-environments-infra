@@ -23,10 +23,10 @@ fi
 
 # Sanity check on the input parameters
 if [[ "$#" -gt 1 ]]; then
-    echo "Error: too many parameters."
+    error "too many parameters."
     exit 1
 elif [[ ${1:-} != '--all' && ! ${1:-0} =~ ^[0-9]+$ ]]; then
-    echo "Error: invalid parameter. Please provide either a PR number or the '--all' flag."
+    error "invalid parameter. Please provide either a PR number or the '--all' flag."
     exit 1
 fi
 
@@ -42,10 +42,10 @@ elif [[ "${1:-}" == '--all' ]]; then
     # If --all flag is provided, delete all files in the staging directories
     # We perform an extra check to avoid runing the rm command with empty variables
     if [[ -z "$STABLE_STAGING_BASE_DIR" ]]; then
-        echo "Error: STABLE_STAGING_BASE_DIR is empty"
+        error "STABLE_STAGING_BASE_DIR is empty"
         exit 1
     elif [[ -z "$DEVELOPMENT_STAGING_BASE_DIR" ]]; then
-        echo "Error: DEVELOPMENT_STAGING_BASE_DIR is empty"
+        error "DEVELOPMENT_STAGING_BASE_DIR is empty"
         exit 1
     else
         rm -vrf "$STABLE_STAGING_BASE_DIR"/* "$DEVELOPMENT_STAGING_BASE_DIR"/*

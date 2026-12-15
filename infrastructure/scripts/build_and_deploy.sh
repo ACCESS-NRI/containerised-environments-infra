@@ -23,17 +23,16 @@ source "$INFRA_SCRIPTS_DIR/install_config.sh"
 ### Initialise directories
 # Make sure the target module directory does not already exist, to avoid accidentally overwriting an existing environment.
 if [[ -d "$APP_VERSION_DIR" ]]; then
-    echo "Error! Module version '$MODULE_NAME/$MODULE_VERSION' already exists." >&2
+    error "module version '$MODULE_FULL_NAME' already exists."
     exit 1
 fi
 # Make sure the module version has never been released before.
 # Also if it was released but has then been archived or deleted, we do not allow re-deploying the same version.
 # Only for DEVELOPMENT envs in PRODUCTION
 if [[ "$MODULE_TYPE" == DEVELOPMENT ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
-    state=$(get_version_state "$MODULE_VERSION")
+    state=$(get_version_state)
     if [[ -n "$state" ]]; then
-        msg="Error! Module version '$MODULE_NAME/$MODULE_VERSION' was previously deployed and is now $state. Deploy a different version."
-        echo "$msg" >&2
+        error "module version '$MODULE_FULL_NAME' was previously deployed and is now $state. Deploy a different version."
         exit 1
     fi
 fi
@@ -42,7 +41,7 @@ fi
 cleanup_env() {
     # _exit_status vaiable is initialised within the register_exit_trap_cmd function
     if [ $_exit_status -ne 0 ]; then
-        echo "Error! Build failed. Cleaning up module version '$MODULE_NAME/$MODULE_VERSION' related files..." >&2
+        error "build failed. Cleaning up module version '$MODULE_FULL_NAME' related files..."
         delete_files_in_manifest "$FILES_MANIFEST_PATH"
     fi
 }
@@ -185,7 +184,6 @@ env_activation_script=$(
 render_j2_template "$env_activation_script" "$ACTIVATION_SCRIPT_PATH"
 set_perms "$ACTIVATION_SCRIPT_PATH"
 echo "Environment activation script deployed to '$ACTIVATION_SCRIPT_PATH'"
-add_to_files_manifest "$ACTIVATION_SCRIPT_PATH"
 
 ### DEPLOY MODULE FILES
 echo 'Creating module files...'
@@ -266,7 +264,7 @@ fi
 ### EXPORT ENV VARIABLES FOR HPC TARGET DEPLOYMENT INFO JSON (update_hpc_target_deployment_info trap function)
 # MODULE_USAGE_INSTRUCTIONS
 export MODULE_USAGE_INSTRUCTIONS="module use $ALL_MODULES_DIR
-module load $MODULE_NAME/$MODULE_VERSION"
+module load $MODULE_FULL_NAME"
 # ENV_LOCK
 export ENV_LOCK=$(cat "$ENV_LOCK_FILE_PATH")
 

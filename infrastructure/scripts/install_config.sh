@@ -4,6 +4,8 @@
 # Some of the variables defaults in this script can be overridden for a specific environment using the
 # 'environments/<env_name>/overrides/scripts/default_config.sh' file.
 
+export MODULE_FULL_NAME="$MODULE_NAME/$MODULE_VERSION"
+
 # Make functions available
 source "$INFRA_SCRIPTS_DIR/functions.sh"
 
@@ -18,13 +20,13 @@ export MAX_N_DEV_VERSIONS=3
 
 # Sanity check on DEPLOYMENT_STAGE
 if [[ "$DEPLOYMENT_STAGE" != STAGING && "$DEPLOYMENT_STAGE" != PRODUCTION ]]; then
-    echo "Error: Invalid DEPLOYMENT_STAGE '$DEPLOYMENT_STAGE'. Must be either 'STAGING' or 'PRODUCTION'." >&2
+    error "invalid DEPLOYMENT_STAGE '$DEPLOYMENT_STAGE'. Must be either 'STAGING' or 'PRODUCTION'."
     exit 1
 fi
 
 # Sanity check on MODULE_TYPE
 if [[ "$MODULE_TYPE" != STABLE && "$MODULE_TYPE" != DEVELOPMENT ]]; then
-    echo "Error: Invalid MODULE_TYPE '$MODULE_TYPE'. Must be either 'STABLE' or 'DEVELOPMENT'." >&2
+    error "invalid MODULE_TYPE '$MODULE_TYPE'. Must be either 'STABLE' or 'DEVELOPMENT'."
     exit 1
 fi
 
@@ -91,16 +93,17 @@ export REPO_MODULES_DIR="$DEFAULTS_DIR/modules"
 export REPO_MODULE_FILE_PATH="$REPO_MODULES_DIR/modulefile.j2"
 # Path to the default .modulerc template within the repository
 export REPO_MODULERC_FILE_PATH="$REPO_MODULES_DIR/.modulerc.j2"
+# Path to the default removed_modulefile template within the repository
+export REPO_REMOVED_MODULE_FILE_PATH="$REPO_MODULES_DIR/removed_modulefile.j2"
+# Path to the default deprecation notice file within the repository
+export REPO_DEPRECATION_NOTICE_FILE_PATH="$REPO_MODULES_DIR/deprecation_notice"
 # File which lists all versions of a module that have been released, each together with its state 
 # (active, archived, or deleted). Each line is in the form `<version> <state>`
-export VERSIONS_FILE="$MODULE_DIR/versions"
+export VERSIONS_FILE="$APP_DIR/versions"
 # Directory where archived module versions are stored
 export ARCHIVED_ENVS_DIR="$containerised_envs_root_dir/archived_envs/$MODULE_NAME"
 # Gzip-compressed tarball containing all the files of an archived module version
 export ARCHIVE_TAR_PATH="$ARCHIVED_ENVS_DIR/$MODULE_VERSION.tar.gz"
-# Copy of the files manifest of an archived module version, mapping the archived files
-# to their original location (also included in the tarball)
-export ARCHIVE_MANIFEST_PATH="$ARCHIVED_ENVS_DIR/$MODULE_VERSION.$FILES_MANIFEST_NAME"
 
 ### Logic that runs only if a deployment is taking place
 if [[ "$IS_DEPLOYMENT" == true ]]; then
@@ -134,7 +137,7 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
 
     # Absolute path where the environment will be located within the container
     # This path is added as an overlay when overlaying the squashfs to the container
-    export INTERNAL_ENV_DIR=${INTERNAL_ENV_DIR:-"/$containerised_envs_root_dir_name/$MODULE_NAME/$MODULE_VERSION"}
+    export INTERNAL_ENV_DIR=${INTERNAL_ENV_DIR:-"/$containerised_envs_root_dir_name/$MODULE_FULL_NAME"}
     # Sanity check on INTERNAL_ENV_DIR being an absolute path
     if [[ "$INTERNAL_ENV_DIR" != /* ]]; then
         echo "INTERNAL_ENV_DIR must be an absolute path (must start with a forward slash). Got '$INTERNAL_ENV_DIR'" >&2
@@ -189,7 +192,7 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
             env_spec_path=$DEVELOPMENT_STAGING_BASE_DIR/${ENV_LOCK_FILE_PATH#$BASE_DIR/}
         fi
         if [ ! -f "$env_spec_path" ]; then
-            echo "Error! Staging environment lock file '$env_spec_path' not found!" >&2
+            error "staging environment lock file '$env_spec_path' not found!"
             exit 1
         fi
     else
@@ -202,7 +205,7 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
             env_spec_path="$env_folder/environment_dev.yml"
         fi
         if [ ! -f "$env_spec_path" ]; then
-            echo "Error! Environment file '${env_spec_path#$REPO_PATH/}' not found in the repository!" >&2
+            error "environment file '${env_spec_path#$REPO_PATH/}' not found in the repository!"
             exit 1
         fi
     fi
@@ -238,7 +241,7 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
         jinja2
 
     # Set ENV_PROMPT_MODIFIER
-    export ENV_PROMPT_MODIFIER="${ENV_PROMPT_MODIFIER:-"($MODULE_NAME/$MODULE_VERSION)"}"
+    export ENV_PROMPT_MODIFIER="${ENV_PROMPT_MODIFIER:-"($MODULE_FULL_NAME)"}"
 
     ### jq initialisation
     # If the jq executable is not found or not executable, the latest version is installed in the TEMP_WORKING_DIR directory

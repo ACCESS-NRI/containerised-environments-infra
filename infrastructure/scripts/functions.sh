@@ -1,5 +1,10 @@
 ### Useful functions
 
+function error() {
+    # Print an error message to stderr
+    echo "Error: $*" >&2
+}
+
 # Associative array for register_exit_trap_cmd function. 
 # key -> value: priority -> command(s)
 declare -A _trap_queue
@@ -80,6 +85,15 @@ function register_exit_trap_cmd() {
     _build_trap_cmds
 }
 
+function mktemp_with_cleanup() {
+    # Create a temporary file and register it for deletion on script exit.
+    # Returns the path to the temporary file.
+    local tmp_file
+    tmp_file=$(mktemp)
+    register_exit_trap_cmd "rm -vf '$tmp_file'" $TRAP_PRIORITY_LAST
+    printf '%s' "$tmp_file"
+}
+
 function is_in_array() {
     # Search an item in an array.
     # Assumes first arg as the item to search for and the others are the array
@@ -94,12 +108,17 @@ function is_in_array() {
 
 function add_to_files_manifest() {
     # Add a file or directory to the files manifest for the current module version.
+    # Directories are recorded with a trailing '/' (added if not present).
     # If the file or directory is already listed in the manifest, it will not be added again.
     local path
     path="$1"
     if [[ ! -e "$path" ]]; then
         echo "Path '$path' not found." >&2
         return 1
+    fi
+    # Denote directories with a trailing slash
+    if [[ -d "$path" && "$path" != */ ]]; then
+        path="${path}/"
     fi
     touch "$FILES_MANIFEST_PATH"
     if ! grep -Fqx -- "$path" "$FILES_MANIFEST_PATH"; then
@@ -111,7 +130,7 @@ function delete_files_in_manifest() {
     # Delete all files and folders associated with a version, which are listed in the manifest $1.
     local manifest_file="$1"
     if [[ ! -f "$manifest_file" ]]; then
-        echo "Error: manifest file '$manifest_file' not found." >&2
+        error "manifest file '$manifest_file' not found."
         return 1
     fi
     # Make sure to split the manifest by newlines and not by spaces (-d '\n')
@@ -214,31 +233,28 @@ function render_j2_template() {
 }
 
 function get_version_state() {
-    # Returns the state of a released version from the current module's VERSIONS_FILE.
-    # If the version is found, it returns its state (active, archived or deleted).
-    local version="$1"
+    # Returns the state of the current released version ($MODULE_VERSION) from the current module's versions file ($VERSIONS_FILE).
     if [[ ! -f "$VERSIONS_FILE" ]]; then
         echo "Versions file '$VERSIONS_FILE' not found." >&2
         return 1
     fi
     # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
-    awk -v v="$version" '$1 "" == v "" { print $2; exit }' "$VERSIONS_FILE"
+    awk -v v="$MODULE_VERSION" '$1 "" == v "" { print $2; exit }' "$VERSIONS_FILE"
 }
 
 function update_version_state() {
-    # Add or update the current module's VERSIONS_FILE with the provided version ($1) and state ($2).
-    local version="$1"
-    local state="$2"
+    # Add or update the current module version ($MODULE_VERSION) entry in the
+    # current module's versions file ($VERSIONS_FILE) with the passed state ($1).
+    local state="$1"
     local tmp
     touch "$VERSIONS_FILE"
     # Create a temporary file to avoid overwriting the original if anything goes wrong during the update process.
-    tmp=$(mktemp)
-    register_exit_trap_cmd "rm -f $tmp" $TRAP_PRIORITY_LAST
+    tmp=$(mktemp_with_cleanup)
     # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
-    awk -v v="$version" -v s="$state" \
+    awk -v v="$MODULE_VERSION" -v s="$state" \
         '$1 "" == v "" { print v, s; found = 1; next }
             { print } END { if (!found) print v, s }' \
         "$VERSIONS_FILE" > "$tmp" \
-        && mv "$tmp" "$VERSIONS_FILE"
+        && mv -f "$tmp" "$VERSIONS_FILE"
     
 }

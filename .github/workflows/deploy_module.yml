@@ -229,7 +229,7 @@ jobs:
             export JOB_NAME_PREFIX=staging
             export DEPLOYMENT_STAGE=STAGING
             export IS_DEPLOYMENT=true
-            source "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
       
       - name: Deploy production module
@@ -247,7 +247,7 @@ jobs:
             export JOB_NAME_PREFIX=production
             export DEPLOYMENT_STAGE=PRODUCTION
             export IS_DEPLOYMENT=true
-            source "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
     
       # Get files within the TEMP_EXCHANGE_DIR_ON_HPC to GitHub Runner
@@ -340,8 +340,7 @@ jobs:
             export DEPLOYMENT_STAGE=PRODUCTION
             export IS_DEPLOYMENT=true
             export JOB_NAME_PREFIX='${{ env.UPDATE_MODULE_ACTION }}'
-            # Update module version
-            "$INFRA_SCRIPTS_DIR/update_module_version.sh" ${{ env.UPDATE_MODULE_ACTION }}
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/update_module_version.sh" ${{ env.UPDATE_MODULE_ACTION }}
           HPC_SSH_EOF
     
       # Delete the temporary exchange directory that we created on the HPC system

@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+
+#PBS -q copyq
+#PBS -l ncpus=1
+#PBS -l walltime=1:00:00
+#PBS -l mem=20GB
+#PBS -l jobfs=50GB
+#PBS -W umask=0037
+
+# This script updates the state of a released STABLE PRODUCTION module version.
+#
+# The action to perform is taken from the positional argument:
+#
+#   deprecate  The modulefile is updated to print a deprecation message when loaded.
+#              The module still loads and still appears in `module avail`.
+#
+#   archive    All the files of the module version (listed in its files manifest) are packed
+#              into a tarball within the ARCHIVED_ENVS_DIR directory.
+#              The original files are then deleted and the modulefile is replaced by a stub
+#              that only prints a message and does not load anything.
+#              The version is hidden from `module avail`.
+#
+#   delete     All the files of the module version (or its archive tarball, if the version is
+#              archived) are permanently deleted, and the modulefile is replaced by a stub
+#              that only prints a message and does not load anything.
+#              The version is hidden from `module avail`.
+#
+#   restore    Reverts an `archive` action. All files are extracted back to their original
+#              location, and the archive tarball is deleted. The restored version is active:
+#              if it was deprecated before being archived, its deprecation notice is kept.
+#              Deleted versions cannot be restored. Deprecations cannot be reverted with this
+#              action: they can only be reverted manually on the HPC system.
+#
+# Possible module version states and allowed actions:
+#
+#   active      -> deprecate, archive, delete
+#   deprecated  -> archive, delete
+#   archived    -> delete, restore (-> active)
+#   deleted     -> (none)
+
+set -euo pipefail
+if [[ "${CONTAINERISED_ENVS_DEBUG:-0}" == "1" ]]; then
+    set -x
+fi
+
+# Redirect STDOUT and STDERR of this shell to the PBS job log file, to 
+# be able to capture all STDOUT and STDERR of the PBS job without having to wait
+# for the job to end
+exec &> "$JOB_LOG_FILE"
+
+# Sanity check on the input parameters
+if [[ "$#" -gt 1 ]]; then
+    error "too many parameters."
+    exit 1
+elif [[ "$#" -eq 0 ]]; then
+    error "missing parameter."
+    exit 1
+fi
+
+available_actions=(
+    deprecate
+    archive
+    delete
+    restore
+)
+
+update_module_action="$1"
+
+# Check update_module_action
+for action in "${available_actions[@]}"; do
+    [[ "$update_module_action" == "$action" ]] && break
+    echo "Invalid action '$update_module_action'. Must be one of: ${available_actions[*]}" >&2
+    exit 1
+done
+
+# Set configuration env variables
+source "$INFRA_SCRIPTS_DIR/install_config.sh"
+
+# The default version of a module cannot be updated.
+# Check that the selected version is not the default symbolic version
+# The default version of a module is always the last one in the versions file
+default_version=$(tail -n 1 "$VERSIONS_FILE" | awk '{print $1}')
+if [[ "$MODULE_VERSION" == "$default_version" ]]; then
+    error "'$MODULE_FULL_NAME' is the current default version of the $MODULE_NAME module and cannot be updated. Release a newer version first."
+    exit 1
+fi
+
+# Get default or overrides removed modulefile and deprecation notice from the repository
+removed_modulefile=$(
+    get_overrides_or_defaults "$REPO_REMOVED_MODULE_FILE_PATH" \
+    "No removed modulefile '${REPO_REMOVED_MODULE_FILE_PATH#$DEFAULTS_DIR/}' found in the repository's defaults or environment overrides."
+)
+deprecation_notice=$(
+    get_overrides_or_defaults "$REPO_DEPRECATION_NOTICE_FILE_PATH" \
+    "No deprecation notice '${REPO_DEPRECATION_NOTICE_FILE_PATH#$DEFAULTS_DIR/}' found in the repository's defaults or environment overrides."
+)
+
+### Actions
+function deprecate() {
+    # If the version is active, add a deprecation notice to the modulefile
+    # Check that the version is active, otherwise fail
+    local tmp_modulefile
+    if [[ $state != active ]]; then
+        error "cannot deprecate $MODULE_FULL_NAME. Deprecation is only allowed for active versions, but $MODULE_FULL_NAME state is: $state."
+        exit 1
+    fi
+
+    # Insert the deprecation notice right after the first line of the modulefile (#%Module1.0)
+    # leaving a blank line between the first line and the notice, and another blank line after the notice.
+    tmp_modulefile=$(mktemp_with_cleanup)
+    {
+        head -n 1 "$MODULE_FILE_PATH" # Take the first line of the modulefile
+        echo # Add a blank line
+        cat "$deprecation_notice_file" # Add the deprecation notice
+        tail -n +2 "$MODULE_FILE_PATH" # Add the rest of the modulefile
+    } > "$tmp_modulefile"
+    set_perms "$tmp_modulefile"
+
+    # Replace the modulefile with the new one containing the deprecation notice
+    mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+
+    # Update the version state to deprecated in the versions file
+    update_version_state deprecated
+
+    echo "Deprecation notice added to '$MODULE_FILE_PATH'."
+}
+
+function archive() {
+    # If the version is active or deprecated, archive it.
+    # Pack all version files (listed in its files manifest)
+    # into a tarball within the ARCHIVED_ENVS_DIR directory, together with a
+    # file that maps the archived files to their original locations (used for restoration).
+    # Then, replace the modulefile with a stub that only prints a message and does not load anything.
+    local tmp_tar tmp_modulefile
+    if [[ $state != active ]] && [[ $state != deprecated ]]; then
+        error "cannot archive $MODULE_FULL_NAME. Archiving is only allowed for active or deprecated versions, but $MODULE_FULL_NAME state is: $state."
+        exit 1
+    fi
+
+    # Create archive directory
+    mkdir -p "$ARCHIVED_ENVS_DIR"
+    set_perms "$ARCHIVED_ENVS_DIR"
+
+    # Create the modulefile stub
+    tmp_modulefile=$(mktemp_with_cleanup)
+    render_j2_template "$REPO_REMOVED_MODULE_FILE_PATH" "$tmp_modulefile"
+    set_perms "$tmp_modulefile"
+
+    # Create the tarball (paths relative to '/', so they can be extracted to their original location).
+    # The tarball is gzip-compressed with maximum compression level (-9).
+    tmp_tar=$(mktemp_with_cleanup)
+    echo "Archiving '$MODULE_FULL_NAME' files:"
+    tar \
+        --create \
+        --use-compress-program='gzip -9' \
+        --file "$tmp_tar" \
+        --files-from="$FILES_MANIFEST_PATH"
+    # Verify the tarball against the original files
+    tar --compare --gzip --file "$tmp_tar" --directory /
+    set_perms "$tmp_tar"
+
+    # Add the tarball to the archive directory
+    mv "$tmp_tar" "$ARCHIVE_TAR_PATH"
+
+    # Delete the original files
+    delete_files_in_manifest "$FILES_MANIFEST_PATH"
+
+    # Replace modulefile with the stub
+    mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+    
+    # Update the version state to archived in the versions file
+    update_version_state archived
+
+    echo "'$MODULE_FULL_NAME' archived to '$ARCHIVE_TAR_PATH'."
+}
+
+function delete() {
+    # If the version is not deleted, delete it.
+    # Replace the modulefile with a stub that only prints a message and does not load anything.
+    # Then, delete all version files.
+    local tmp_modulefile
+    if [[ $state == deleted ]]; then
+        error "cannot delete $MODULE_FULL_NAME. $MODULE_FULL_NAME has already been deleted."
+        exit 1
+    fi
+
+    # Create the modulefile stub
+    tmp_modulefile=$(mktemp_with_cleanup)
+    render_j2_template "$REPO_REMOVED_MODULE_FILE_PATH" "$tmp_modulefile"
+    set_perms "$tmp_modulefile"
+
+    if [[ $state == archived ]]; then
+        # If the version is archived, delete the archive tarball
+        rm -vf -- "$ARCHIVE_TAR_PATH"
+    else
+        # If the version is active or deprecated, delete all its files
+        delete_files_in_manifest "$FILES_MANIFEST_PATH"
+    fi
+    
+    # Replace modulefile with the stub
+    mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+    
+    # Update the version state to deleted in the versions file
+    update_version_state deleted
+
+    echo "'$MODULE_FULL_NAME' permanently deleted."
+}
+
+function restore() {
+    # If a version is archived, restore all its files to their original
+    # location, and delete the archive tarball.
+    local path modulefile_rel
+    if [[ $state != archived ]]; then
+        error "cannot restore $MODULE_FULL_NAME. Restoration is only allowed for archived versions, but $MODULE_FULL_NAME state is: $state."
+        exit 1
+    fi
+    # Check that the archive tarball exists
+    if [[ ! -f "$ARCHIVE_TAR_PATH" ]]; then
+        error "cannot restore $MODULE_FULL_NAME. Archive tarball '$ARCHIVE_TAR_PATH' not found."
+        exit 1
+    fi
+
+    # Extract all the files from the archive tarball to their original location, keeping their original permissions
+    tar --extract --gzip --file "$ARCHIVE_TAR_PATH" --directory / --same-permissions
+    
+    # Update the version state to active in the versions file
+    update_version_state active
+
+    # Delete the tar archive
+    rm -vf "$ARCHIVE_TAR_PATH"
+
+    echo "'$MODULE_FULL_NAME' restored from archive."
+}
+
+### Main
+state=$(get_version_state)
+echo "'$MODULE_FULL_NAME' module version current state: $state"
+
+export REMOVAL_STATUS="${update_module_action}d"
+# Run the action function corresponding to the requested action
+for action in "${available_actions[@]}"; do
+    if [[ "$update_module_action" == "$action" ]]; then
+        "$action"
+        break
+    fi
+done
+
+echo "'$MODULE_FULL_NAME' module version new state: $(get_state)"
