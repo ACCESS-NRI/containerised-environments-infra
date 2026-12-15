@@ -55,7 +55,7 @@ if {[llength [info commands module-hide]] > 0} {
 
 # Set aliases for `<main_version>_NUM` version formats (e.g., "1.3.0_0", "2026.01.1_1", "anyversion_2"),
 # with NUM starting from 0 and increasing and <main_version> being any string.
-# Only active versions are considered, so archived and deleted versions are never aliased:
+# Only active versions are considered, so deprecated, archived or deleted versions are never aliased:
 #   - "module load {{ env["MODULE_NAME"] }}/<main_version>" loads the highest NUM among the active
 #     versions for that <main_version>.
 #     For example, if the {{ env["MODULE_NAME"] }} module versions "1.3.0_0", "1.3.0_1" and "1.3.0_2" are active,

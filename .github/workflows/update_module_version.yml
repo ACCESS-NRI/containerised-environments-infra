@@ -17,11 +17,12 @@ description: |
                that only prints a message and does not load anything.
                The version is hidden from `module avail`.
  
-    restore    Reverts an `archive` action. All files are extracted back to their original
-               location, and the archive tarball is deleted. The restored version is active:
-               if it was deprecated before being archived, its deprecation notice is kept.
-               Deleted versions cannot be restored. Deprecations cannot be reverted with this
-               action: they can only be reverted manually on the HPC system.
+    restore    Reverts a deprecated or an archived action, returning the version to an active state.
+               - Deprecated version: the deprecation notice block is removed from the modulefile.
+               - Archived version: all files are extracted back to their original location, and
+                 the archive tarball is deleted. If the version was deprecated before being
+                 archived, the deprecation notice is removed.
+               Deleted versions cannot be restored.
 
   For details, see the `infrastructure/scripts/update_module_version.sh` script.
 

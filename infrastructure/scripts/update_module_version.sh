@@ -25,16 +25,17 @@
 #              that only prints a message and does not load anything.
 #              The version is hidden from `module avail`.
 #
-#   restore    Reverts an `archive` action. All files are extracted back to their original
-#              location, and the archive tarball is deleted. The restored version is active:
-#              if it was deprecated before being archived, its deprecation notice is kept.
-#              Deleted versions cannot be restored. Deprecations cannot be reverted with this
-#              action: they can only be reverted manually on the HPC system.
+#   restore    Reverts a deprecated or an archived action, returning the version to an active state.
+#              Deprecated version: the deprecation notice block is removed from the modulefile.
+#              Archived version: all files are extracted back to their original location, and
+#              the archive tarball is deleted. If the version was deprecated before being
+#              archived, the deprecation notice is removed
+#              Deleted versions cannot be restored.
 #
 # Possible module version states and allowed actions:
 #
 #   active      -> deprecate, archive, delete
-#   deprecated  -> archive, delete
+#   deprecated  -> archive, delete, restore (-> active)
 #   archived    -> delete, restore (-> active)
 #   deleted     -> (none)
 
@@ -67,11 +68,17 @@ available_actions=(
 update_module_action="$1"
 
 # Check update_module_action
+is_valid_action=false
 for action in "${available_actions[@]}"; do
-    [[ "$update_module_action" == "$action" ]] && break
+    if [[ "$update_module_action" == "$action" ]]; then
+        is_valid_action=true
+        break
+    fi
+done
+if [[ "$is_valid_action" != true ]]; then
     echo "Invalid action '$update_module_action'. Must be one of: ${available_actions[*]}" >&2
     exit 1
-done
+fi
 
 # Set configuration env variables
 source "$INFRA_SCRIPTS_DIR/install_config.sh"
@@ -85,12 +92,18 @@ if [[ "$MODULE_VERSION" == "$default_version" ]]; then
     exit 1
 fi
 
+# First and last lines of the deprecation notice block (see the deprecation notice file in the repository).
+# The `deprecate` action adds the block to the modulefile, and the `restore` action uses these
+# lines to find and remove it. They must match the first and last lines of the deprecation notice file.
+deprecation_notice_start='# >>> deprecation notice >>>'
+deprecation_notice_end='# <<< deprecation notice <<<'
+
 # Get default or overrides removed modulefile and deprecation notice from the repository
 removed_modulefile=$(
     get_overrides_or_defaults "$REPO_REMOVED_MODULE_FILE_PATH" \
     "No removed modulefile '${REPO_REMOVED_MODULE_FILE_PATH#$DEFAULTS_DIR/}' found in the repository's defaults or environment overrides."
 )
-deprecation_notice=$(
+deprecation_notice_file=$(
     get_overrides_or_defaults "$REPO_DEPRECATION_NOTICE_FILE_PATH" \
     "No deprecation notice '${REPO_DEPRECATION_NOTICE_FILE_PATH#$DEFAULTS_DIR/}' found in the repository's defaults or environment overrides."
 )
@@ -143,7 +156,7 @@ function archive() {
 
     # Create the modulefile stub
     tmp_modulefile=$(mktemp_with_cleanup)
-    render_j2_template "$REPO_REMOVED_MODULE_FILE_PATH" "$tmp_modulefile"
+    render_j2_template "$removed_modulefile" "$tmp_modulefile"
     set_perms "$tmp_modulefile"
 
     # Create the tarball (paths relative to '/', so they can be extracted to their original location).
@@ -186,7 +199,7 @@ function delete() {
 
     # Create the modulefile stub
     tmp_modulefile=$(mktemp_with_cleanup)
-    render_j2_template "$REPO_REMOVED_MODULE_FILE_PATH" "$tmp_modulefile"
+    render_j2_template "$removed_modulefile" "$tmp_modulefile"
     set_perms "$tmp_modulefile"
 
     if [[ $state == archived ]]; then
@@ -207,29 +220,65 @@ function delete() {
 }
 
 function restore() {
-    # If a version is archived, restore all its files to their original
-    # location, and delete the archive tarball.
+    # Bring an archived or deprecated version back to active.
+    case "$state" in
+        archived) restore_archived ;;
+        deprecated) restore_deprecated ;;
+        *)
+            error "cannot restore $MODULE_FULL_NAME. Restoration is only allowed for archived or deprecated versions, but $MODULE_FULL_NAME state is: $state."
+            exit 1
+            ;;
+    esac
+    # Update the version state to active in the versions file
+    update_version_state active
+
+    echo "'$MODULE_FULL_NAME' restored."
+}
+
+function restore_archived() {
+    # Restore all the files of an archived version to their original
+    # location and delete the archive tarball
+    # If the version was deprecated before being archived, the deprecation notice is removed.
     local path modulefile_rel
-    if [[ $state != archived ]]; then
-        error "cannot restore $MODULE_FULL_NAME. Restoration is only allowed for archived versions, but $MODULE_FULL_NAME state is: $state."
-        exit 1
-    fi
+
     # Check that the archive tarball exists
     if [[ ! -f "$ARCHIVE_TAR_PATH" ]]; then
         error "cannot restore $MODULE_FULL_NAME. Archive tarball '$ARCHIVE_TAR_PATH' not found."
         exit 1
     fi
-
     # Extract all the files from the archive tarball to their original location, keeping their original permissions
     tar --extract --gzip --file "$ARCHIVE_TAR_PATH" --directory / --same-permissions
-    
-    # Update the version state to active in the versions file
-    update_version_state active
-
     # Delete the tar archive
     rm -vf "$ARCHIVE_TAR_PATH"
+    restore_deprecated
+}
 
-    echo "'$MODULE_FULL_NAME' restored from archive."
+function restore_deprecated() {
+    # Remove the deprecation notice block from the modulefile of a deprecated version
+    local tmp_modulefile
+
+    if grep -Fxq -- "$deprecation_notice_start" "$MODULE_FILE_PATH"; then
+        tmp_modulefile=$(mktemp_with_cleanup)
+        # Remove the deprecation notice block and but leave the modulefile untouched and fail if a block
+        # is not closed
+        if ! awk -v start="$deprecation_notice_start" -v end="$deprecation_notice_end" '
+            in_block { if ($0 == end) in_block = 0; next }
+            $0 == start { in_block = 1; next }
+            { print }
+            END { if (in_block) exit 1 }
+        ' "$MODULE_FILE_PATH" > "$tmp_modulefile"; then
+            error "cannot restore $MODULE_FULL_NAME. The deprecation notice block in '$MODULE_FILE_PATH' has no closing line '$deprecation_notice_end'."
+            exit 1
+        fi
+        set_perms "$tmp_modulefile"
+
+        # Replace the modulefile with the new one without the deprecation notice
+        mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+        echo "Deprecation notice removed from '$MODULE_FILE_PATH'."
+    else
+        # No notice found.
+        echo "Warning: no deprecation notice found in '$MODULE_FILE_PATH'." >&2
+    fi
 }
 
 ### Main
@@ -245,4 +294,4 @@ for action in "${available_actions[@]}"; do
     fi
 done
 
-echo "'$MODULE_FULL_NAME' module version new state: $(get_state)"
+echo "'$MODULE_FULL_NAME' module version new state: $(get_version_state)"

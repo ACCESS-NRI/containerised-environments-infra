@@ -1,7 +1,8 @@
 # >>> deprecation notice >>>
 # This block was added by the `update_module_version.yml` workflow (`deprecate` action).
 # It prints a deprecation message when the module is loaded, but the module still gets loaded.
-# To revert this deprecation, manually remove this "deprecation notice" block.
+# To revert this deprecation, run the `update_module_version.yml` workflow with the `restore` action.
+# The first and last lines of this block are used by the `restore` action to find the block: do not edit them.
 if {[module-info mode load]} {
     set _deprecated_module_fullname [module-info name]
     set _deprecated_module_name [lindex [split $_deprecated_module_fullname /] 0]

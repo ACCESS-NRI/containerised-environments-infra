@@ -106,12 +106,12 @@ Click **Run workflow** and provide:
 
 | Action | Module load behaviour | Shown in `module avail`? | Files | Reversible? |
 |---|---|---|---|---|
-| `deprecate` | Module loads with a deprecation message | Yes | Kept | Yes (manually remove deprecation message) |
+| `deprecate` | Module loads with a deprecation message | Yes | Kept | Yes (`restore`) |
 | `archive` | Module does not load. A message is printed instead | No | Archived into a `.tar.gz` file | Yes (`restore`) |
 | `delete` | Module does not load. A message is printed instead | No | Permanently deleted (including any archive) | **No** |
-| `restore` | Reverts `archive` | | | |
+| `restore` | Reverts `deprecate` or `archive`: the version becomes active again | | | |
 
-Allowed transitions: an active version can be deprecated, archived or deleted; a deprecated version can be archived or deleted; an archived version can be deleted or restored.
+Allowed transitions: an active version can be deprecated, archived or deleted; a deprecated version can be archived, deleted or restored; an archived version can be deleted or restored.
 
 > [!NOTE]
 > - The current `default` version of a module cannot be archived or deleted. Release a newer version first.
