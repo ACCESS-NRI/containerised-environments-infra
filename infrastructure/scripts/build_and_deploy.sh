@@ -258,7 +258,7 @@ set_perms "$APP_VERSION_DIR"
 ### SET ACTIVE VERSION
 # Only for STABLE modules for PRODUCTION
 if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
-    update_version_state "$MODULE_VERSION" "active"
+    update_version_state "active"
 fi
 
 ### EXPORT ENV VARIABLES FOR HPC TARGET DEPLOYMENT INFO JSON (update_hpc_target_deployment_info trap function)
