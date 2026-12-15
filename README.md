@@ -80,8 +80,8 @@ The `dev` pointer always points to the latest DEVELOPMENT module, allowing you t
 To release a new STABLE module version for PRODUCTION, trigger the [`release_module.yml`](https://github.com/ACCESS-NRI/containerised-environments-infra/actions/workflows/release_module.yml) GitHub Actions workflow:
 
 Click **Run workflow** and provide:
-   - The environment name (as it appears in the [`environments/`](environments/) folder)
-   - The version to release (following the [versioning scheme](#environments-versioning) described above)
+   - The module name (as it appears in the [`environments/`](environments/) folder)
+   - The module version to release (following the [versioning scheme](#environments-versioning) described above)
 
 <img src=".github/.readme_assets/release_stable_env.png" width="600">
 

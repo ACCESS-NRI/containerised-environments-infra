@@ -166,8 +166,7 @@ jobs:
         environment: ${{ fromJson(needs.get-environments.outputs.dev_envs) }}
     uses: $/.github/workflows/deploy_module.yml
     with:
-      environment: "${{ matrix.environment }}"
-      # We prepend `dev-` to the version of a DEVELOPMENT module
+      name: "${{ matrix.environment }}"
       version: "${{ needs.set_version_dev.outputs.version }}"
       staging: true
       production: false
@@ -183,7 +182,7 @@ jobs:
         environment: ${{ fromJson(needs.get-environments.outputs.stable_envs) }}
     uses: $/.github/workflows/deploy_module.yml
     with:
-      environment: "${{ matrix.environment }}"
+      name: "${{ matrix.environment }}"
       version: "${{ needs.set_version_stable.outputs.version }}"
       staging: true
       production: false

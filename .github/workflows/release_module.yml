@@ -6,11 +6,11 @@ description: |
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: "Name of the environment to deploy. Must match a subfolder name under this repository's `environments/` directory."
+      module-name:
+        description: "Name of the module to deploy. Must match a subfolder name under this repository's `environments/` directory."
         required: true
         type: string
-      version:
+      module-version:
         description: "Version to be deployed (e.g. 1.0.0)"
         required: true
         type: string
@@ -19,19 +19,19 @@ jobs:
   log_information:
     runs-on: ubuntu-latest
     env:
-      ENVIRONMENT: ${{ inputs.environment }}
-      VERSION: ${{ inputs.version }}
+      NAME: ${{ inputs.module-name }}
+      VERSION: ${{ inputs.module-version }}
     steps:
       - name: Log information
         run: |
           echo '::notice::Workflow run from branch: ${{ github.ref_name }}'
-          echo "::notice::Module to be released: $ENVIRONMENT/$VERSION"
+          echo "::notice::Module to be released: $NAME/$VERSION"
 
   deploy:
     uses: $/.github/workflows/deploy_module.yml
     with:
-      environment: ${{ inputs.environment }}
-      version: ${{ inputs.version }}
+      name: ${{ inputs.module-name }}
+      version: ${{ inputs.module-version }}
       staging: true
       production: true
       is_stable: true
