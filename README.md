@@ -97,7 +97,7 @@ Click **Run workflow** and provide:
 
 ## How to deprecate, archive, delete or restore a module version
 
-To change the state of an active STABLE PRODUCTION module version (e.g., because it is affected by a bug), trigger the [`update_module_version.yml`](https://github.com/ACCESS-NRI/containerised-environments-infra/actions/workflows/update_module_version.yml) GitHub Actions workflow:
+To change the state of a released STABLE PRODUCTION module version (e.g., because it is affected by a bug), trigger the [`update_module_version.yml`](https://github.com/ACCESS-NRI/containerised-environments-infra/actions/workflows/update_module_version.yml) GitHub Actions workflow:
 
 Click **Run workflow** and provide:
    - The module name (e.g., `payu`)
@@ -111,12 +111,12 @@ Click **Run workflow** and provide:
 | `delete` | Module does not load. A message is printed instead | No | Permanently deleted (including any archive) | **No** |
 | `restore` | Reverts `archive` | | | |
 
-Allowed transitions: an active version can be deprecated, archived or deleted; a deprecated version can be archived or deleted; an archived version can be deleted or restored (restoring brings it back as an active version).
+Allowed transitions: an active version can be deprecated, archived or deleted; a deprecated version can be archived or deleted; an archived version can be deleted or restored.
 
 > [!NOTE]
 > - The current `default` version of a module cannot be archived or deleted. Release a newer version first.
 > - Archived and deleted versions are hidden from `module avail` (only if Environment Modules version on the HPC >= 4.6). They can still be referenced by their full name (e.g., `module load payu/1.3.5_0`), which prints a message explaining that the version was archived/deleted.
-> - A version that was archived or deleted cannot be deployed again with the same exact version.
+> - A version that was archived or deleted cannot be deployed again using the same exact version.
 
 ## Pull Requests
 
