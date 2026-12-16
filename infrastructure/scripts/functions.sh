@@ -5,92 +5,213 @@ function error() {
     echo "Error: $*" >&2
 }
 
-# Associative array for register_exit_trap_cmd function. 
-# key -> value: priority -> command(s)
-declare -A _trap_queue
+### Exit hooks
+# Exit hooks are commands or functions that run when the shell that sourced this file exits.
+# They are used to ensure certain actions are always performed before the shell exits (e.g., cleanup steps)
+#
+# Each hook is stored as a script file in the exit hooks directory ($_EXIT_HOOKS_DIR), named
+# `<priority>_<sequence_number>.sh`. If a hook is a function, the file contains the function definition
+# (as it is when the hook is registered) followed by the call to the function, so the hook is self-contained.
+# The description of the hook is stored next to it, in a `<priority>_<sequence_number>.desc` file.
+# When the shell exits, the _run_exit_hooks function collates all the hooks into one script,
+# with the hooks sorted by priority (from highest to lowest) and then by registration order, prints it,
+# runs it and deletes the exit hooks directory. Each hook runs in its own subshell and,
+# if it fails, the exit status of the shell is set to 1 (if it was 0).
+#
+# The exit hooks directory is exported and shared by all the processes started by the outermost shell that sources
+# this file, so hooks registered by a child process will run when the outermost shell exits,
+# not when the child process exits. Since they run in the outermost shell, a hook registered by a child process
+# cannot refer to functions or variables that are only defined within that child process (apart from the function
+# registered as hook itself, whose definition is stored with the hook).
+# This does not apply to subshells, like `$(...)`, that inherit everything from the shell that created them
+#
+# Named constant priorities for the register_exit_hook function
+export EXIT_HOOK_PRIORITY_FIRST=90 # Runs first (Used for setup commands)
+export EXIT_HOOK_PRIORITY_BEFORE_LAST=20 # Runs before last (Used for commands that are not cleanup-related but should run after most other commands, e.g., production of hpc deployment info json file)
+export EXIT_HOOK_PRIORITY_LAST=10 # Runs last (Used for cleanup commands)
 
-# Accessory function to register_exit_trap_cmd
-function _build_trap_cmds() {
-    # We set the '_exit_status' variable at the beginning of the combined trapped commands to
-    # capture the exit status of the EXIT signal.
-    # This is needed because we cannot simply use `$?` directly within a command passed to
-    # register_exit_trap_cmd because that would capture the exit status of the previous command
-    # executed, which might be another command passed to register_exit_trap_cmd and not be the
-    # original exit status of the script.
-    # This way the '_exit_status' variable is available for all commands passed to 
-    # register_exit_trap_cmd to refer to the original exit status of the script.
-    local combined_cmds priority trap_cmd
-    
-    combined_cmds='_exit_status=$? ; '
-    combined_cmds+='echo "========================================================" ; '
-    combined_cmds+='echo "BEGINNING OF EXIT TRAPPED COMMANDS" ; '
-    combined_cmds+='echo "========================================================" ; '
-
-    # Sort _trap_queue keys (priority) numerically and build the command chain in order of priority.
-    # If any registered EXIT command fails and the original exit status (_exit_status) was 0, promote it to 1
-    for priority in $(echo "${!_trap_queue[@]}" | tr ' ' '\n' | sort -n); do
-        while IFS= read -r trap_cmd; do
-            [[ -z "$trap_cmd" ]] && continue
-            combined_cmds+="if ! { $trap_cmd ; }; then "
-            combined_cmds+='if [[ "$_exit_status" -eq 0 ]]; then _exit_status=1; fi ; '
-            combined_cmds+="fi ; "
-        done <<< "${_trap_queue[$priority]}"
-    done
-    # Exit with the $_exit_status
-    combined_cmds+='exit "$_exit_status"'
-    trap "$combined_cmds" EXIT
-}
-
-function register_exit_trap_cmd() {
-    # Register a command to be executed when the EXIT signal is triggered, with a priority level
-    # that determines the order of execution relative to other registered commands.
-    # Lower priority numbers run first, higher numbers run last.
-    # Commands with the same priority run in registration order.
-    # The commands registered are executed using `trap CMDs EXIT`, where CMDs is the combination
-    # of all registered commands in the correct priority order.
-    # 
-    # Usage: register_exit_trap_cmd CMD [PRIORITY]
-    #   CMD      - The command to run when the EXIT signal is triggered
-    #   PRIORITY - Integer number defininig the execution order (default: 50). 
-    #              Lower runs first, higher runs last.
+function register_exit_hook() {
+    # Register a command or a function (hook) to be executed when the shell exits.
     #
-    # Note: to refer to the exit status of the script within trap commands, use
-    # `$_exit_status` instead of `$?`, as `$?` will reflect the exit status of the
-    # previously executed trap command rather than the original script exit status.
+    # Usage: register_exit_hook CMD PRIORITY DESCRIPTION
+    #   CMD         - The command to run when the shell exits. It can be a function defined in the calling
+    #                 script, any command (with arguments), or even a multiline script.
+    #                 If the first word of CMD is a function, the definition of that function is registered
+    #                 together with CMD (so it is logged when the hooks run, and it does not depend on the
+    #                 function still being defined, e.g. when registered by a child process).
+    #                 The hook runs in its own subshell, so it has access to the variables and functions of
+    #                 the shell that runs the hooks, but it cannot change them, and an `exit` within the hook
+    #                 only ends that hook.
+    #   PRIORITY    - Integer number (0-999999999) defining the execution order.
+    #                 Higher runs first, lower runs last. Hooks with the same priority run in registration order.
+    #   DESCRIPTION - Text describing the hook. It is added as a comment before the
+    #                 hook in the collated script, so it is logged when the hooks run.
     #
-    # If any trap command fails and $_exit_status is 0, $_exit_status will be 
-    # updated to 1.
-    # The exit code of the whole EXIT registered commands will be `$_exit_status`.
+    # Note: within a hook, to refer to the exit status of the entire script use `$_exit_status`
+    # instead of `$?` (that would be the exit status of the previous command, not of the script).
+    #
+    # If a hook fails and $_exit_status is 0, $_exit_status will be updated to 1, so following
+    # hooks can know that something failed. The shell exit status will be `$_exit_status` once all hooks have run.
+    #
+    # Hooks registered by a running hook run in a following round, after the current hooks have all run.
     #
     # Examples:
-    #   register_exit_trap_cmd "my_fun"
-    #   register_exit_trap_cmd "remove_fun" 90
-    #   register_exit_trap_cmd "some_fun" 10
-    #   register_exit_trap_cmd "my_other_fun"
+    #   register_exit_hook my_fun 10 "Have fun"
+    #   register_exit_hook some_fun 90 "Have some fun first"
+    #   register_exit_hook my_other_fun 50 "Have another bit of fun"
+    #   register_exit_hook 'rm -vf /tmp/some_file' 90 "Remove a temporary file"
     #
-    #   will be executed as `trap 'some_fun ; my_fun ; my_other_fun ; remove_fun ; ' EXIT`
-    local cmd priority
-    
+    #   will run in this order (order shown by description):
+    # 1. `Have fun`
+    # 2. `Remove a temporary file`
+    # 3. `Have another bit of fun`
+    # 4. `Have fun`
+
+    local cmd priority description seq hook_file description_file first_word
+
     cmd="$1"
-    priority="${2:-50}"  # default priority 50, lower runs first
+    priority="$2"
+    description="$3"
+
+    # The priority is used in the hook file name to define the execution order
+    if [[ ! "$priority" =~ ^[1-9][0-9]{0,8}$ ]]; then
+        error "invalid exit hook priority '$priority'. It must be an integer between 1 and 999999999."
+        return 1
+    fi
     
-    # Add the command to the trap queue with the specified priority
-    if [[ -v _trap_queue["$priority"] ]]; then
-        _trap_queue["$priority"]+=$'\n'"$cmd"
-    else
-        _trap_queue["$priority"]="$cmd"
+    # Description cannot be blank
+    if [[ -z "$description" ]] || [[ "$description" =~ ^[[:space:]]*$ ]]; then
+        error "invalid exit hook description '$description'. It cannot be blank."
+        return 1
     fi
 
-    # Build the trap command based on the registered commands and their priorities
-    _build_trap_cmds
+    # Get the next sequence number, to keep hooks with the same priority in registration order.
+    # The counter is kept in a file (and not in a variable) so it can be shared with subshells and child processes.
+    seq=$(( $(<"$_EXIT_HOOKS_SEQ_FILE") + 1 ))
+    # Update the sequence number file with the new value
+    echo "$seq" > "$_EXIT_HOOKS_SEQ_FILE"
+
+    # Hook file path: `$_EXIT_HOOKS_DIR/<priority>_<seq>.sh`
+    hook_file="$_EXIT_HOOKS_DIR/${priority}_${seq}.sh"
+    # Hook description file path (it is not matched by the hooks pattern in _run_exit_hooks)
+    description_file="${hook_file%.sh}.desc"
+
+    # Get the first word of the command (ignoring leading whitespace), to check if it is a function
+    first_word="${cmd#"${cmd%%[![:space:]]*}"}"
+    first_word="${first_word%%[[:space:]]*}"
+
+    # Store the description (it is added to the collated script, as a comment, before the hook)
+    printf '%s\n' "$description" > "$description_file"
+
+    # Store the hook
+    {
+        # If the command is a function, store its definition (it is printed as `name () { ... }`)
+        if [[ -n "$first_word" ]] && declare -F -- "$first_word" > /dev/null; then
+            declare -f -- "$first_word"
+        fi
+        # Command
+        printf '%s\n' "$cmd"
+    } > "$hook_file"
 }
+
+function _run_exit_hooks() {
+    # Runs all the registered exit hooks when the shell exits
+    # This function is set as the EXIT trap of the shell that sources this file.
+    # The hooks are collated in one script, which is printed and then executed.
+    # Finally, the exit hooks directory is deleted and the shell exits with the exit status.
+
+    # `$?` must be captured before running any other command, as it is the exit status of the script
+    local _exit_status=$?
+    local collated_script hook_file hook_name description_file hook_number=0
+
+    # We are exiting anyway, so make sure that a failing command does not stop the hooks or the deletion of the hooks directory
+    set +e
+    # Make sure that globbing expands to nothing if no path is found.
+    # This allows us to use a glob pattern to find the hooks without having to check if any exist first.
+    shopt -s nullglob
+
+    collated_script="$_EXIT_HOOKS_DIR/collated.sh"
+
+    # Hooks can register other hooks. Those are not part of the
+    # current round of hooks, so we keep running rounds until there are no new hooks to run.
+    while true; do
+        # Get the hook files sorted from highest to lowest by priority (first field) and, for the same priority,
+        # from lowest to highest by sequence number (second field), i.e. registration order.
+        # Both fields are compared numerically (`n`)
+        local hook_files=()
+        while IFS= read -r hook_name; do
+            if [[ -n "$hook_name" ]]; then
+                hook_files+=("$_EXIT_HOOKS_DIR/$hook_name")
+            fi
+        done < <(find "$_EXIT_HOOKS_DIR" -maxdepth 1 -type f -name '[0-9]*.sh' -printf '%f\n' \
+                 | LC_ALL=C sort -t_ -k1,1nr -k2,2n)
+        if [[ "${#hook_files[@]}" -eq 0 ]]; then
+            # If there are no more hooks break the loop
+            break
+        fi
+
+        # Collate all the hooks into one script.
+        # Each hook runs in its own subshell and, if it fails and the exit status was 0, the exit status is updated to 1.
+        {
+            echo '# If a hook fails and the exit status was 0, set the exit status to 1'
+            echo '_hook_failed() { if [[ "$_exit_status" -eq 0 ]]; then _exit_status=1; fi; }'
+            echo
+            for hook_file in "${hook_files[@]}"; do
+                # Hooks are numbered in order of execution (the numbering continues across rounds of hooks)
+                hook_number=$((hook_number + 1))
+                description_file="${hook_file%.sh}.desc"
+                echo "# --- Hook n. $hook_number ---"
+                # Description, as comments (one for each line)
+                if [[ -f "$description_file" ]]; then
+                    sed 's/^/# /' "$description_file"
+                fi
+                echo '('
+                cat "$hook_file"
+                echo ') || _hook_failed'
+                echo
+                # The hook is now part of the collated script
+                rm -f "$hook_file" "$description_file"
+            done
+        } > "$collated_script"
+
+        # Log the script that will run, and then run it
+        echo "========================================================"
+        echo "BEGINNING OF EXIT HOOKS (exit status: $_exit_status)"
+        echo "========================================================"
+        cat "$collated_script"
+        echo "--------------------------------------------------------"
+        
+        if ! source "$collated_script"; then
+            if [[ "$_exit_status" -eq 0 ]]; then _exit_status=1; fi
+        fi
+    done
+
+    # Delete the exit hooks directory
+    rm -rf -- "$_EXIT_HOOKS_DIR"
+
+    # Exit with the $_exit_status
+    exit "$_exit_status"
+}
+
+# Create the exit hooks directory and set the EXIT trap that runs the hooks when the shell exits.
+# This is only done by the outermost shell that sources this file: the directory is exported, so any
+# process started by that shell (e.g., a child script that also sources this file) finds it already set,
+# so it shares the same directory and does not set its own EXIT trap. This way, hooks registered by any of
+# them all run (in priority order) when the outermost shell exits, and not when the child process exits.
+if [[ -z "${_EXIT_HOOKS_DIR:-}" || ! -d "$_EXIT_HOOKS_DIR" ]]; then
+    export _EXIT_HOOKS_DIR=$(mktemp -d)
+    export _EXIT_HOOKS_SEQ_FILE="$_EXIT_HOOKS_DIR/.seq"
+    # Initialise the sequence number file
+    echo 0 > "$_EXIT_HOOKS_SEQ_FILE"
+    trap _run_exit_hooks EXIT
+fi
 
 function mktemp_with_cleanup() {
     # Create a temporary file and register it for deletion on script exit.
     # Returns the path to the temporary file.
     local tmp_file
     tmp_file=$(mktemp)
-    register_exit_trap_cmd "rm -vf '$tmp_file'" $TRAP_PRIORITY_LAST
+    register_exit_hook "rm -vf -- $(printf '%q' "$tmp_file")" "$EXIT_HOOK_PRIORITY_LAST" "Delete temporary file '$tmp_file'"
     printf '%s' "$tmp_file"
 }
 

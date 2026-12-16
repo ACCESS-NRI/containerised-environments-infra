@@ -9,11 +9,6 @@ export MODULE_FULL_NAME="$MODULE_NAME/$MODULE_VERSION"
 # Make functions available
 source "$INFRA_SCRIPTS_DIR/functions.sh"
 
-# Set named constant priorities for the register_exit_trap_cmd function
-export TRAP_PRIORITY_FIRST=10 # Runs first (Used for setup commands)
-export TRAP_PRIORITY_BEFORE_LAST=80 # Runs before last (Used for production of modulefiles)
-export TRAP_PRIORITY_LAST=90 # Runs last (e.g. used for commands that delete files/folders)
-
 # Maximum number of DEVELOPMENT module versions to keep in PRODUCTION simultaneously.
 # If a new deployment causes the total to exceed this limit, the oldest version is deleted.
 export MAX_N_DEV_VERSIONS=3
@@ -127,13 +122,15 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
     export TEMP_WORKING_DIR="$(mktemp -d)"
     # Clean up temporary directory on exit, but preserve it if there was an error and debugging is enabled
     temp_dir_cleanup() {
-        # _exit_status variable is initialised within the register_exit_trap_cmd function
-        if [ $_exit_status -eq 0 ] && [[ "${CONTAINERISED_ENVS_DEBUG:-0}" == 1 ]]; then
+        # _exit_status variable is initialised within the _run_exit_hooks function
+        if [ $_exit_status -ne 0 ] && [[ "${CONTAINERISED_ENVS_DEBUG:-0}" == 1 ]]; then
+            return 0
+        else
             echo "Cleaning up temporary directory '$TEMP_WORKING_DIR'"
             rm -vrf "$TEMP_WORKING_DIR"
         fi
     }
-    register_exit_trap_cmd temp_dir_cleanup $TRAP_PRIORITY_LAST
+    register_exit_hook temp_dir_cleanup $EXIT_HOOK_PRIORITY_LAST "Delete the temporary working directory"
 
     # Absolute path where the environment will be located within the container
     # This path is added as an overlay when overlaying the squashfs to the container
