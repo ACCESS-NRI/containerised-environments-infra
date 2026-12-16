@@ -9,7 +9,7 @@
 
 # This script updates the state of a released STABLE PRODUCTION module version.
 #
-# The action to perform is taken from the positional argument:
+# The action to perform is taken from the UPDATE_MODULE_ACTION environment variable
 #
 #   deprecate  The modulefile is updated to print a deprecation message when loaded.
 #              The module still loads and still appears in `module avail`.
@@ -116,10 +116,10 @@ function deprecate() {
         cat "$deprecation_notice_file" # Add the deprecation notice
         tail -n +2 "$MODULE_FILE_PATH" # Add the rest of the modulefile
     } > "$tmp_modulefile"
-    set_perms "$tmp_modulefile"
 
     # Replace the modulefile with the new one containing the deprecation notice
     mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+    set_perms "$MODULE_FILE_PATH"
 
     # Update the version state to deprecated in the versions file
     update_version_state deprecated
@@ -146,7 +146,6 @@ function archive() {
     # Create the modulefile stub
     tmp_modulefile=$(mktemp_with_cleanup)
     render_j2_template "$removed_modulefile" "$tmp_modulefile"
-    set_perms "$tmp_modulefile"
 
     # Create the tarball (paths relative to '/', so they can be extracted to their original location).
     # The tarball is gzip-compressed with maximum compression level (-9).
@@ -159,17 +158,17 @@ function archive() {
         --files-from="$FILES_MANIFEST_PATH"
     # Verify the tarball against the original files
     tar --compare --gzip --file "$tmp_tar" --directory /
-    set_perms "$tmp_tar"
 
     # Add the tarball to the archive directory
     mv "$tmp_tar" "$ARCHIVE_TAR_PATH"
+    set_perms "$ARCHIVE_TAR_PATH"
 
     # Delete the original files
     delete_files_in_manifest "$FILES_MANIFEST_PATH"
 
     # Replace modulefile with the stub
     mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
-    
+    set_perms "$MODULE_FILE_PATH"
     # Update the version state to archived in the versions file
     update_version_state archived
 
@@ -189,7 +188,6 @@ function delete() {
     # Create the modulefile stub
     tmp_modulefile=$(mktemp_with_cleanup)
     render_j2_template "$removed_modulefile" "$tmp_modulefile"
-    set_perms "$tmp_modulefile"
 
     if [[ $state == archived ]]; then
         # If the version is archived, delete the archive tarball
@@ -201,6 +199,7 @@ function delete() {
     
     # Replace modulefile with the stub
     mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+    set_perms "$MODULE_FILE_PATH"
     
     # Update the version state to deleted in the versions file
     update_version_state deleted
@@ -237,7 +236,10 @@ function restore_archived() {
     fi
     # Extract all the files from the archive tarball to their original location, keeping their original permissions
     tar --extract --gzip --file "$ARCHIVE_TAR_PATH" --directory / --same-permissions
+    # Remove the deprecation notice (if any) from the restored modulefile
     restore_deprecated
+    # Make sure the restored files have the right permissions (the tarball does not preserve ACLs and group owner)
+    set_perms_to_files_in_manifest
     # Delete the tar archive
     rm -vf "$ARCHIVE_TAR_PATH"
 }
@@ -259,13 +261,13 @@ function restore_deprecated() {
             error "cannot restore $MODULE_FULL_NAME. The deprecation notice block in '$MODULE_FILE_PATH' has no closing line '$deprecation_notice_end'."
             exit 1
         fi
-        set_perms "$tmp_modulefile"
 
         # Replace the modulefile with the new one without the deprecation notice
         mv -f "$tmp_modulefile" "$MODULE_FILE_PATH"
+        set_perms "$MODULE_FILE_PATH"
         echo "Deprecation notice removed from '$MODULE_FILE_PATH'."
-    else
-        # No notice found.
+    elif [[ $state == deprecated ]]; then
+        # No notice found in a version that is expected to have one.
         echo "Warning: no deprecation notice found in '$MODULE_FILE_PATH'." >&2
     fi
 }

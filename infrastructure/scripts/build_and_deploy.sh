@@ -62,14 +62,6 @@ fi
 mkdir -pv "$ENV_BIN_DIR"
 mkdir -pv "$(dirname "$TEMP_ENV_DIR")"
 
-### SET ACTIVE VERSION
-# Set a trap command to update the version state to active
-# Only for STABLE modules for PRODUCTION
-if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
-    # We use the TRAP_PRIORITY_BEFORE_LAST trap priority so this step runs right before any cleanup steps (that use TRAP_PRIORITY_LAST)
-    register_exit_trap_cmd 'update_version_state active' "$TRAP_PRIORITY_BEFORE_LAST"
-fi
-
 ### CREATE HPC TARGET DEPLOYMENT INFO JSON
 # Set a trap function to create the HPC target deployment info JSON when the script exits
 create_hpc_target_deployment_info() {
@@ -82,6 +74,20 @@ create_hpc_target_deployment_info() {
 }
 # We use the TRAP_PRIORITY_BEFORE_LAST trap priority so this step runs right before any cleanup steps (that use TRAP_PRIORITY_LAST)
 register_exit_trap_cmd create_hpc_target_deployment_info "$TRAP_PRIORITY_BEFORE_LAST"
+
+### SET ACTIVE VERSION
+# Set a trap function to record the version as active in the versions file when the script exits.
+# Only for STABLE modules for PRODUCTION
+if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    set_active_version_state() {
+        # _exit_status variable is initialised within the register_exit_trap_cmd function
+        if [[ "$_exit_status" -eq 0 ]]; then
+            update_version_state active
+        fi
+    }
+    # We use the TRAP_PRIORITY_BEFORE_LAST trap priority so this step runs right before any cleanup steps (that use TRAP_PRIORITY_LAST)
+    register_exit_trap_cmd set_active_version_state "$TRAP_PRIORITY_BEFORE_LAST"
+fi
 
 ### UPDATE CONTAINER IMAGE
 container_image=$(

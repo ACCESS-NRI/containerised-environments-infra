@@ -23,10 +23,11 @@ fi
 
 # Sanity check on the input parameters
 if [[ "$#" -gt 1 ]]; then
-    error "too many parameters."
+    # The `error` function is not available yet here (it is sourced with install_config.sh below)
+    echo "Error: too many parameters." >&2
     exit 1
 elif [[ ${1:-} != '--all' && ! ${1:-0} =~ ^[0-9]+$ ]]; then
-    error "invalid parameter. Please provide either a PR number or the '--all' flag."
+    echo "Error: invalid parameter. Please provide either a PR number or the '--all' flag." >&2
     exit 1
 fi
 

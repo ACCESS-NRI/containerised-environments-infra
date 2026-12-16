@@ -188,6 +188,24 @@ function set_perms() {
         -exec setfacl -m "$acls" {} +
 }
 
+function set_perms_to_files_in_manifest() {
+    # Set permissions to all files and folders listed in the files manifest of the current module version.
+    # We loop over the manifest lines and apply `set_perms` to each line
+    local path
+    if [[ ! -f "$FILES_MANIFEST_PATH" ]]; then
+        error "manifest file '$FILES_MANIFEST_PATH' not found."
+        return 1
+    fi
+    # `|| [[ -n "$path" ]]` also processes a last line that is not terminated by a newline
+    while IFS= read -r path || [[ -n "$path" ]]; do
+        if [[ -z "$path" ]]; then
+            continue
+        fi
+        # Do not rely on `set -e` here, as it might be disabled (e.g. when called within an `if` condition)
+        set_perms "$path" || return 1
+    done < "$FILES_MANIFEST_PATH"
+}
+
 function get_overrides_or_defaults() {
     # This function checks for the existence of a correspondent override file for the default $1. 
     # If an override file exists, it returns its path. Otherwise, it returns $1.
@@ -235,8 +253,8 @@ function render_j2_template() {
 function get_version_state() {
     # Returns the state of the current released version ($MODULE_VERSION) from the current module's versions file ($VERSIONS_FILE).
     if [[ ! -f "$VERSIONS_FILE" ]]; then
-        echo "Versions file '$VERSIONS_FILE' not found." >&2
-        return 1
+        echo "Warning: versions file '$VERSIONS_FILE' not found. If this deployment is for a new module, this is expected." >&2
+        return 0
     fi
     # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
     awk -v v="$MODULE_VERSION" '$1 "" == v "" { print $2; exit }' "$VERSIONS_FILE"
@@ -248,14 +266,14 @@ function update_version_state() {
     local state="$1"
     local tmp
     touch "$VERSIONS_FILE"
-    set_perms "$VERSIONS_FILE"
     # Create a temporary file to avoid overwriting the original if anything goes wrong during the update process.
     tmp=$(mktemp_with_cleanup)
     # Using `$1 "" == v ""` to ensure string comparison instead of numeric comparison.
+    # The steps are chained with `&&` so a failure of awk never replaces the versions file
     awk -v v="$MODULE_VERSION" -v s="$state" \
         '$1 "" == v "" { print v, s; found = 1; next }
             { print } END { if (!found) print v, s }' \
         "$VERSIONS_FILE" > "$tmp" \
-        && mv -f "$tmp" "$VERSIONS_FILE"
-    
+        && mv -f "$tmp" "$VERSIONS_FILE" \
+        && set_perms "$VERSIONS_FILE"
 }

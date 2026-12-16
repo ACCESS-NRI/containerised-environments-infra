@@ -46,7 +46,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --key)
             if [[ $# -lt 3 ]]; then
-                error "--key requires KEY and VALUE arguments"
+                echo "Error: --key requires KEY and VALUE arguments" >&2
                 usage
                 exit 1
             fi
@@ -59,13 +59,13 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         -*)
-            error "unknown option '$1'"
+            echo "Error: unknown option '$1'" >&2
             usage
             exit 1
             ;;
         *)
             if [[ -n "$file" ]]; then
-                error "multiple output files provided ('$file', '$1')"
+                echo "Error: multiple output files provided ('$file', '$1')" >&2
                 usage
                 exit 1
             fi
@@ -76,7 +76,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$file" ]]; then
-    error "missing OUTPUT_JSON_FILE argument"
+    echo "Error: missing OUTPUT_JSON_FILE argument" >&2
     usage
     exit 1
 fi
@@ -130,12 +130,12 @@ for i in "${!extra_keys[@]}"; do
     value="${extra_values[$i]}"
 
     if [[ -z "$key" ]]; then
-        error "key name cannot be empty"
+        echo "Error: key name cannot be empty" >&2
         exit 1
     fi
 
     if [[ "$key" =~ $reserved_keys_regex ]]; then
-        error "key '$key' is a default deployment field and cannot be set with --key"
+        echo "Error: key '$key' is a default deployment field and cannot be set with --key" >&2
         exit 1
     fi
 
