@@ -159,9 +159,17 @@ jobs:
     # Run also if approval-for-production-deployment is skipped (inputs.production is false)
     # but don't run if any job fails or the workflow gets cancelled
     if: always() && !failure() && !cancelled()
+    # Concurrency:
+    # - STABLE PRODUCTION releases and updates of released versions are serialised per module and
+    #   HPC target (queued, never run in parallel) whatever the version is.
+    #   They are never cancelled, to avoid interrupting a deployment or an update half-way through.
+    #   Note that GitHub keeps only one pending run per group: if more than
+    #   one run is queued while another is running, only the most recent one is kept and the older pending ones get cancelled.
+    # - All other deployments (STAGING and DEVELOPMENT) are only serialised per module version and HPC target,
+    #   and a new run cancels the one in progress.
     concurrency:
-      group: "${{ matrix.hpc-target }}-${{ inputs.name }}-${{ inputs.version }}"
-      cancel-in-progress: true
+      group: "${{ matrix.hpc-target }}-${{ inputs.name }}-${{ (inputs.update_action != '' || (inputs.production && inputs.is_stable)) && 'production' || format('version-{0}', inputs.version) }}"
+      cancel-in-progress: ${{ inputs.update_action == '' && !(inputs.production && inputs.is_stable) }}
     strategy:
       matrix:
         hpc-target: ${{ fromJson(needs.get-hpc-targets.outputs.hpc-targets) }}
