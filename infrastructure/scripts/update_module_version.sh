@@ -61,15 +61,8 @@ available_actions=(
 )
 
 # Check UPDATE_MODULE_ACTION
-is_valid_action=false
-for action in "${available_actions[@]}"; do
-    if [[ "$UPDATE_MODULE_ACTION" == "$action" ]]; then
-        is_valid_action=true
-        break
-    fi
-done
-if [[ "$is_valid_action" != true ]]; then
-    echo "Invalid action '$UPDATE_MODULE_ACTION'. Must be one of: ${available_actions[*]}" >&2
+if ! is_in_array "$UPDATE_MODULE_ACTION" "${available_actions[@]}"; then
+    error "invalid action '$UPDATE_MODULE_ACTION'. Must be one of: ${available_actions[*]}"
     exit 1
 fi
 
@@ -228,7 +221,6 @@ function restore_archived() {
     # Restore all the files of an archived version to their original
     # location and delete the archive tarball
     # If the version was deprecated before being archived, the deprecation notice is removed.
-    local path modulefile_rel
 
     # Check that the archive tarball exists
     if [[ ! -f "$ARCHIVE_TAR_PATH" ]]; then
@@ -279,11 +271,6 @@ echo "'$MODULE_FULL_NAME' module version current state: $state"
 
 export REMOVAL_STATUS="${UPDATE_MODULE_ACTION}d"
 # Run the action function corresponding to the requested action
-for action in "${available_actions[@]}"; do
-    if [[ "$UPDATE_MODULE_ACTION" == "$action" ]]; then
-        "$action"
-        break
-    fi
-done
+"$UPDATE_MODULE_ACTION"
 
 echo "'$MODULE_FULL_NAME' module version new state: $(get_version_state)"
