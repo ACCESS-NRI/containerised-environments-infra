@@ -285,7 +285,7 @@ if [[ "${IS_DEPLOYMENT:-true}" == true ]]; then
     # Different executables should be separated by a comma
     # (e.g., `ssh,clear`)
     # These should be defined in the specific environment's default_config.sh file if needed.
-    default_host_executables="ssh,clear,display"
+    default_host_executables="ssh,clear,display,test"
     export HOST_EXECUTABLES="${HOST_EXECUTABLES:-$default_host_executables}"
     
     # Source the additional environment configuration
