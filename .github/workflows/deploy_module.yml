@@ -228,7 +228,6 @@ jobs:
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export JOB_NAME_PREFIX=staging
             export DEPLOYMENT_STAGE=STAGING
-            export IS_DEPLOYMENT=true
             "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
       
@@ -246,7 +245,6 @@ jobs:
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export JOB_NAME_PREFIX=production
             export DEPLOYMENT_STAGE=PRODUCTION
-            export IS_DEPLOYMENT=true
             "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
     
@@ -320,7 +318,6 @@ jobs:
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export DEPLOYMENT_STAGE=STAGING
-            export IS_DEPLOYMENT=false
             "$INFRA_SCRIPTS_DIR/delete_staging_files.sh" ${{ github.event.number }}
           HPC_SSH_EOF
       
@@ -338,7 +335,6 @@ jobs:
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export DEPLOYMENT_STAGE=PRODUCTION
-            export IS_DEPLOYMENT=true
             export JOB_NAME_PREFIX='${{ env.UPDATE_MODULE_ACTION }}'
             export UPDATE_MODULE_ACTION='${{ env.UPDATE_MODULE_ACTION }}' # Needed in the update_module_version.sh script to determine the action to perform
             "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/update_module_version.sh"

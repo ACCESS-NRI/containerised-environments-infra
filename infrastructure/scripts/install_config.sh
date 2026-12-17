@@ -1,5 +1,13 @@
-# Sourced by 'infrastructure/scripts/build_and_deploy.sh' to configure the
-# build and deployment of the containerised environment.
+# Sourced by the scripts that need the configuration of the containerised environments infrastructure:
+#   - 'infrastructure/scripts/build_and_deploy.sh'
+#   - 'infrastructure/scripts/delete_staging_files.sh'
+#   - 'infrastructure/scripts/update_module_version.sh'
+# The script sourcing this file must set the CONFIG_TYPE variable first, to define which parts of the
+# configuration are needed (only the parts needed for that type of configuration are set up):
+#   - deploy: deployment of a module version (needs the entire configuration).
+#   - delete: deletion of the files of a module version, with no deployment (needs the paths configuration only).
+#   - update: update of the state of a released module version (deprecate, archive, delete, restore),
+#             with no deployment (needs the paths configuration and the tools to render templates).
 
 # Some of the variables defaults in this script can be overridden for a specific environment using the
 # 'environments/<env_name>/overrides/scripts/default_config.sh' file.
@@ -8,6 +16,12 @@ export MODULE_FULL_NAME="$MODULE_NAME/$MODULE_VERSION"
 
 # Make functions available
 source "$INFRA_SCRIPTS_DIR/functions.sh"
+
+# Sanity check on CONFIG_TYPE
+if ! is_in_array "$CONFIG_TYPE" deploy delete update; then
+    error "invalid or missing CONFIG_TYPE '$CONFIG_TYPE'. Must be one of: deploy, delete, update."
+    exit 1
+fi
 
 # Maximum number of DEVELOPMENT module versions to keep in PRODUCTION simultaneously.
 # If a new deployment causes the total to exceed this limit, the oldest version is deleted.
@@ -51,7 +65,7 @@ else
 fi
 export BASE_DIR="$base_dir"
 
-### Export variables needed also when no deployment takes place (e.g., staging files deletion)
+### Export variables needed for all the configuration types
 # Path to default files within the repository
 export DEFAULTS_DIR="$REPO_PATH/defaults"
 # Path to the default scripts folder wihtin the repository
@@ -100,11 +114,8 @@ export ARCHIVED_ENVS_DIR="$containerised_envs_root_dir/archived_envs/$MODULE_NAM
 # Gzip-compressed tarball containing all the files of an archived module version
 export ARCHIVE_TAR_PATH="$ARCHIVED_ENVS_DIR/$MODULE_VERSION.tar.gz"
 
-### Logic that runs only if a deployment is taking place
-if [[ "$IS_DEPLOYMENT" == true ]]; then
-    # Create base directory if not present
-    mkdir -pv "$BASE_DIR"
-
+### Logic that runs only if a deployment or an update of a module version is taking place
+if is_in_array "$CONFIG_TYPE" deploy update; then
     # Path to the repository environment directory
     env_folder="$REPO_PATH/environments/$MODULE_NAME"
     # Path to the repository environment overrides directory
@@ -131,6 +142,41 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
         fi
     }
     register_exit_hook temp_dir_cleanup $EXIT_HOOK_PRIORITY_LAST "Delete the temporary working directory"
+
+    ### Micromamba initialisation
+    export MAMBA_EXE="${MAMBA_EXE:-}"
+    # Set MAMBA_ROOT_PREFIX to a temporary directory within the TEMP_WORKING_DIR
+    # MAMBA_ROOT_PREFIX in our case only controls conda packages caching
+    export MAMBA_ROOT_PREFIX="$TEMP_WORKING_DIR/micromamba_root"
+    mkdir -p "$MAMBA_ROOT_PREFIX"
+    # If MAMBA_EXE is not defined or not found, a temporary micromamba executable gets installed
+    # for the build/deployment.
+    if [ ! -x "$MAMBA_EXE" ]; then
+        echo "Micromamba executable '$MAMBA_EXE' not found or not executable."
+        echo "Installing micromamba's latest version:"
+        mamba_temp_exe="$MAMBA_ROOT_PREFIX/micromamba"
+        mamba_download_url='https://micro.mamba.pm/api/micromamba/linux-64/latest'
+        curl -L "$mamba_download_url" | tar -xvjO bin/micromamba > "$mamba_temp_exe"
+        # Set executable permissions to the micromamba executable
+        set_perms -x "$mamba_temp_exe"
+        MAMBA_EXE="$mamba_temp_exe"
+    fi
+    echo "Using micromamba executable: $MAMBA_EXE"
+    # Create jinja2 environment for build-time templating
+    export J2_ENV="$TEMP_WORKING_DIR/jinja2_env"
+    "$MAMBA_EXE" create \
+        -y \
+        --prefix "$J2_ENV" \
+        --no-rc \
+        -c conda-forge \
+        -c nodefaults \
+        jinja2
+fi
+
+### Logic that runs only if a deployment is taking place
+if [[ "$CONFIG_TYPE" == deploy ]]; then
+    # Create base directory if not present
+    mkdir -pv "$BASE_DIR"
 
     # Absolute path where the environment will be located within the container
     # This path is added as an overlay when overlaying the squashfs to the container
@@ -208,35 +254,6 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
     fi
     export ENV_FILE="$env_spec_path"
 
-    ### Micromamba initialisation
-    export MAMBA_EXE="${MAMBA_EXE:-}"
-    # Set MAMBA_ROOT_PREFIX to a temporary directory within the TEMP_WORKING_DIR
-    # MAMBA_ROOT_PREFIX in our case only controls conda packages caching
-    export MAMBA_ROOT_PREFIX="$TEMP_WORKING_DIR/micromamba_root"
-    mkdir -p "$MAMBA_ROOT_PREFIX"
-    # If MAMBA_EXE is not defined or not found, a temporary micromamba executable gets installed
-    # for the build/deployment.
-    if [ ! -x "$MAMBA_EXE" ]; then
-        echo "Micromamba executable '$MAMBA_EXE' not found or not executable."
-        echo "Installing micromamba's latest version:"
-        mamba_temp_exe="$MAMBA_ROOT_PREFIX/micromamba"
-        mamba_download_url='https://micro.mamba.pm/api/micromamba/linux-64/latest'
-        curl -L "$mamba_download_url" | tar -xvjO bin/micromamba > "$mamba_temp_exe"
-        # Set executable permissions to the micromamba executable
-        set_perms -x "$mamba_temp_exe"
-        MAMBA_EXE="$mamba_temp_exe"
-    fi
-    echo "Using micromamba executable: $MAMBA_EXE"
-    # Create jinja2 environment for build-time templating
-    export J2_ENV="$TEMP_WORKING_DIR/jinja2_env"
-    "$MAMBA_EXE" create \
-        -y \
-        --prefix "$J2_ENV" \
-        --no-rc \
-        -c conda-forge \
-        -c nodefaults \
-        jinja2
-
     # Set ENV_PROMPT_MODIFIER
     export ENV_PROMPT_MODIFIER="${ENV_PROMPT_MODIFIER:-"($MODULE_FULL_NAME)"}"
 
@@ -305,6 +322,10 @@ if [[ "$IS_DEPLOYMENT" == true ]]; then
     default_host_executables="ssh,clear,display"
     export HOST_EXECUTABLES="${HOST_EXECUTABLES:-$default_host_executables}"
     
+fi
+
+### Additional environment configuration (only if a deployment or an update of a module version is taking place)
+if is_in_array "$CONFIG_TYPE" deploy update; then
     # Source the additional environment configuration
     additional_config_file="$default_scripts_dir/additional_config.sh"
     additional_env_config_file=$(

@@ -17,7 +17,8 @@ fi
 # for the job to end
 exec &> "$JOB_LOG_FILE"
 
-# Set configuration env variables
+# Set configuration env variables (for a deployment)
+CONFIG_TYPE=deploy
 source "$INFRA_SCRIPTS_DIR/install_config.sh"
 
 ### Initialise directories

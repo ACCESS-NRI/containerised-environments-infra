@@ -31,7 +31,8 @@ elif [[ ${1:-} != '--all' && ! ${1:-0} =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-# Set configuration env variables
+# Set configuration env variables (for the deletion of module files)
+CONFIG_TYPE=delete
 source "$INFRA_SCRIPTS_DIR/install_config.sh"
 
 # Delete module files

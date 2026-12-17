@@ -49,7 +49,8 @@ fi
 # for the job to end
 exec &> "$JOB_LOG_FILE"
 
-# Set configuration env variables
+# Set configuration env variables (for the update of a module version)
+CONFIG_TYPE=update
 source "$INFRA_SCRIPTS_DIR/install_config.sh"
 
 available_actions=(
