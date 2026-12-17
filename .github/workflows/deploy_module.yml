@@ -37,6 +37,12 @@ on:
         type: boolean
         default: false
         required: false
+      update_action:
+        description: |
+          Action to perform when updating a released module.
+          Possible choices "deprecate", "archive", "delete", or "restore".
+          If set, the chosen action will be performed on the released module.
+        type: string
       is_stable:
         description: |
             true for STABLE modules, false for DEVELOPMENT modules.
@@ -52,6 +58,7 @@ jobs:
     env:
       STAGING: ${{ inputs.staging }}
       PRODUCTION: ${{ inputs.production }}
+      UPDATE_ACTION: ${{ inputs.update_action }}
       VERSION: ${{ inputs.version }}
       NAME: ${{ inputs.name }}
     steps:
@@ -76,7 +83,16 @@ jobs:
             exit 1
           fi
 
-      # Check that the version is provided if staging or production is true
+      # Check that the update_action input is valid if provided
+      - name: Validate update_action input
+        if: inputs.update_action != ''
+        run: |
+          if [[ ! "$UPDATE_ACTION" =~ ^(deprecate|archive|delete|restore)$ ]]; then
+            echo "::error::Invalid update_action: $UPDATE_ACTION. It must be one of: deprecate, archive, delete, or restore."
+            exit 1
+          fi
+
+      # Check that the version is provided if staging or production is true, or if update_action is provided
       - name: Check version input  
         run: |
           if [[ "$STAGING" == true ]] && [[ "$VERSION" == dummy_version ]]; then
@@ -84,6 +100,9 @@ jobs:
             exit 1
           elif [[ "$PRODUCTION" == true ]] && [[ "$VERSION" == dummy_version ]]; then
             echo "::error::'version' input must be provided when 'production' is true."
+            exit 1
+          elif [[ "$UPDATE_ACTION" != '' ]] && [[ "$VERSION" == dummy_version ]]; then
+            echo "::error::'version' input must be provided when 'update_action' is provided."
             exit 1
           fi
   
@@ -123,8 +142,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     needs: get-hpc-targets
-    # We want to run this job only for production deployments, so if inputs.production is true
-    if: inputs.production == true
+    # We want to run this job only for production deployments, so if inputs.production is true, or if 
+    # a released module is being updated (inputs.update_action is not empty)
+    if: inputs.production == true || inputs.update_action != ''
     steps:
       - name: Approval granted
         run: echo "Production deployment approved."
@@ -139,9 +159,17 @@ jobs:
     # Run also if approval-for-production-deployment is skipped (inputs.production is false)
     # but don't run if any job fails or the workflow gets cancelled
     if: always() && !failure() && !cancelled()
+    # Concurrency:
+    # - STABLE PRODUCTION releases and updates of released versions are serialised per module and
+    #   HPC target (queued, never run in parallel) whatever the version is.
+    #   They are never cancelled, to avoid interrupting a deployment or an update half-way through.
+    #   Note that GitHub keeps only one pending run per group: if more than
+    #   one run is queued while another is running, only the most recent one is kept and the older pending ones get cancelled.
+    # - All other deployments (STAGING and DEVELOPMENT) are only serialised per module version and HPC target,
+    #   and a new run cancels the one in progress.
     concurrency:
-      group: "${{ matrix.hpc-target }}-${{ inputs.name }}-${{ inputs.version }}"
-      cancel-in-progress: true
+      group: "${{ matrix.hpc-target }}-${{ inputs.name }}-${{ (inputs.update_action != '' || (inputs.production && inputs.is_stable)) && 'production' || format('version-{0}', inputs.version) }}"
+      cancel-in-progress: ${{ inputs.update_action == '' && !(inputs.production && inputs.is_stable) }}
     strategy:
       matrix:
         hpc-target: ${{ fromJson(needs.get-hpc-targets.outputs.hpc-targets) }}
@@ -208,8 +236,7 @@ jobs:
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export JOB_NAME_PREFIX=staging
             export DEPLOYMENT_STAGE=STAGING
-            export IS_DEPLOYMENT=true
-            source "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
       
       - name: Deploy production module
@@ -226,8 +253,7 @@ jobs:
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export JOB_NAME_PREFIX=production
             export DEPLOYMENT_STAGE=PRODUCTION
-            export IS_DEPLOYMENT=true
-            source "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
     
       # Get files within the TEMP_EXCHANGE_DIR_ON_HPC to GitHub Runner
@@ -300,8 +326,26 @@ jobs:
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
             export DEPLOYMENT_STAGE=STAGING
-            export IS_DEPLOYMENT=false
             "$INFRA_SCRIPTS_DIR/delete_staging_files.sh" ${{ github.event.number }}
+          HPC_SSH_EOF
+      
+      - name: Update module version
+        if: inputs.update_action != ''
+        env:
+          UPDATE_MODULE_ACTION: ${{ inputs.update_action }}
+        # The hpc SSH alias is set in the setup-ssh action called in the set_up_hpc_target action.
+        run: |
+          ssh hpc <<'HPC_SSH_EOF'
+            set -euo pipefail
+            if [[ '${{env.CONTAINERISED_ENVS_DEBUG}}' == 1 ]]; then
+              set -x
+            fi
+            # GitHub runner environment export
+            source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
+            export DEPLOYMENT_STAGE=PRODUCTION
+            export JOB_NAME_PREFIX='${{ env.UPDATE_MODULE_ACTION }}'
+            export UPDATE_MODULE_ACTION='${{ env.UPDATE_MODULE_ACTION }}' # Needed in the update_module_version.sh script to determine the action to perform
+            "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/update_module_version.sh"
           HPC_SSH_EOF
     
       # Delete the temporary exchange directory that we created on the HPC system

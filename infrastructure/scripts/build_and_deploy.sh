@@ -17,25 +17,36 @@ fi
 # for the job to end
 exec &> "$JOB_LOG_FILE"
 
-# Set configuration env variables
+# Set configuration env variables (for a deployment)
+CONFIG_TYPE=deploy
 source "$INFRA_SCRIPTS_DIR/install_config.sh"
 
 ### Initialise directories
 # Make sure the target module directory does not already exist, to avoid accidentally overwriting an existing environment.
 if [[ -d "$APP_VERSION_DIR" ]]; then
-    echo "Error! Module version '$MODULE_NAME/$MODULE_VERSION' already exists." >&2
+    error "module version '$MODULE_FULL_NAME' already exists."
     exit 1
 fi
-# Create a trap function that would delete the module version related files
+# Make sure the module version has never been released before.
+# Also if it was released but has then been archived or deleted, we do not allow re-deploying the same version.
+# Only for STABLE envs in PRODUCTION
+if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    state=$(get_version_state)
+    if [[ -n "$state" ]]; then
+        error "module version '$MODULE_FULL_NAME' was previously deployed and is now $state. Deploy a different version."
+        exit 1
+    fi
+fi
+# Create an exit hook function that would delete the module version related files
 # in case the script fails
-cleanup_env() {
-    # _exit_status vaiable is initialised within the register_exit_trap_cmd function
+cleanup_module() {
+    # _exit_status variable is initialised within the _run_exit_hooks function
     if [ $_exit_status -ne 0 ]; then
-        echo "Error! Build failed. Cleaning up module version '$MODULE_NAME/$MODULE_VERSION' related files..." >&2
+        error "build failed. Cleaning up module version '$MODULE_FULL_NAME' related files..."
         delete_files_in_manifest "$FILES_MANIFEST_PATH"
     fi
 }
-register_exit_trap_cmd cleanup_env $TRAP_PRIORITY_LAST
+register_exit_hook cleanup_module $EXIT_HOOK_PRIORITY_LAST "Delete the module version files"
 
 echo 'Initialising directories...'
 if [[ ! -d "$BASE_DIR" ]]; then
@@ -52,29 +63,26 @@ fi
 mkdir -pv "$ENV_BIN_DIR"
 mkdir -pv "$(dirname "$TEMP_ENV_DIR")"
 
-
 ### CREATE HPC TARGET DEPLOYMENT INFO JSON
-# Set a trap function to create the HPC target deployment info JSON when the script exits
+# Set an exit hook function to create the HPC target deployment info JSON when the script exits
 create_hpc_target_deployment_info() {
-    # _exit_status variable is initialised within the register_exit_trap_cmd function
+    # Export env variables needed for the HPC target deployment info JSON
+    # _exit_status variable is initialised within the _run_exit_hooks function
     export SUCCESS=$( [ $_exit_status -eq 0 ] && echo true || echo false )
+    export MODULE_USAGE_INSTRUCTIONS=$(
+        printf '%s\n' \
+            "module use $ALL_MODULES_DIR" \
+            "module load $MODULE_FULL_NAME"
+    )
+    # ENV_LOCK
+    export ENV_LOCK=$(cat "$ENV_LOCK_FILE_PATH")
     # Create the HPC target deployment info JSON
     source "$INFRA_SCRIPTS_DIR/create_hpc_target_deployment_info_json.sh" \
         "$DEPLOYMENT_INFO_JSON_ON_HPC" \
         --key env_lock "$ENV_LOCK"
 }
-# We use the TRAP_PRIORITY_BEFORE_LAST trap priority so this step runs right before any cleanup steps (that use TRAP_PRIORITY_LAST)
-register_exit_trap_cmd create_hpc_target_deployment_info "$TRAP_PRIORITY_BEFORE_LAST"
-
-### CREATE JINJA2 ENVIRONMENT 
-# Create a jinja2 environment for build-time templating
-"$MAMBA_EXE" create \
-    -y \
-    --prefix "$J2_ENV" \
-    --no-rc \
-    -c conda-forge \
-    -c nodefaults \
-    jinja2
+# We use the EXIT_HOOK_PRIORITY_BEFORE_LAST exit hook priority so this step runs right before any cleanup steps (that use EXIT_HOOK_PRIORITY_LAST)
+register_exit_hook create_hpc_target_deployment_info "$EXIT_HOOK_PRIORITY_BEFORE_LAST" "Create the HPC target deployment info JSON file"
 
 ### UPDATE CONTAINER IMAGE
 container_image=$(
@@ -184,7 +192,6 @@ env_activation_script=$(
 render_j2_template "$env_activation_script" "$ACTIVATION_SCRIPT_PATH"
 set_perms "$ACTIVATION_SCRIPT_PATH"
 echo "Environment activation script deployed to '$ACTIVATION_SCRIPT_PATH'"
-add_to_files_manifest "$ACTIVATION_SCRIPT_PATH"
 
 ### DEPLOY MODULE FILES
 echo 'Creating module files...'
@@ -199,26 +206,6 @@ modulerc=$(
     get_overrides_or_defaults "$REPO_MODULERC_FILE_PATH" \
     "No .modulerc file '${REPO_MODULERC_FILE_PATH#$DEFAULTS_DIR/}' found in the repository's defaults or environment overrides."
 )
-
-# Deploy module-related files and set permissions
-# Write modulefiles via an EXIT trap so they only appear after the full build
-# completes, preventing users from loading or seeing a module that isn't ready yet.
-# (https://github.com/ACCESS-NRI/containerised-environments-infra/issues/70#issuecomment-4829634066)
-create_modulerc() {
-    # _exit_status variable is initialised within the register_exit_trap_cmd function
-    if [[ "$_exit_status" == 0 ]]; then
-        # modulefile
-        render_j2_template "$modulefile" "$MODULE_FILE_PATH"
-        set_perms "$MODULE_FILE_PATH"
-        echo "Module file deployed to '$MODULE_FILE_PATH'"
-        add_to_files_manifest "$MODULE_FILE_PATH"
-        # .modulerc
-        render_j2_template "$modulerc" "$MODULERC_FILE_PATH"
-        set_perms "$MODULERC_FILE_PATH"
-        echo "Module .modulerc file deployed to '$MODULERC_FILE_PATH'"
-    fi
-}
-register_exit_trap_cmd create_modulerc $TRAP_PRIORITY_FIRST
 
 ### COPY LAUNCHER SCRIPT AND LINK BINARIES
 # Launcher script
@@ -247,18 +234,33 @@ echo "Environment binaries linked to launcher script"
 source "$INFRA_SCRIPTS_DIR/generate_env_lock.sh"
 echo "Environment lock created to: '$ENV_LOCK_FILE_PATH'"
 
-### CLEANUP OLDEST DEVELOPMENT ENV FOR PRODUCTION
-source "$INFRA_SCRIPTS_DIR/cleanup_old_dev_module.sh"
+### CLEANUP OLDEST DEVELOPMENT ENV
+# Only for DEVELOPMENT modules for PRODUCTION
+if [[ "$MODULE_TYPE" == DEVELOPMENT ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    source "$INFRA_SCRIPTS_DIR/cleanup_old_dev_module.sh"
+fi
+
+### DEPLOY MODULEFILES
+# modulefile
+render_j2_template "$modulefile" "$MODULE_FILE_PATH"
+set_perms "$MODULE_FILE_PATH"
+echo "Module file deployed to '$MODULE_FILE_PATH'"
+add_to_files_manifest "$MODULE_FILE_PATH"
+# .modulerc
+render_j2_template "$modulerc" "$MODULERC_FILE_PATH"
+set_perms "$MODULERC_FILE_PATH"
+echo "Module .modulerc file deployed to '$MODULERC_FILE_PATH'"
 
 ### ENSURE RIGHT PERMISSIONS
-set_perms "$APP_VERSION_DIR"
+# To be extra sure we set the right permissions to all files in the manifest
+set_perms_to_files_in_manifest
 
-### EXPORT ENV VARIABLES FOR HPC TARGET DEPLOYMENT INFO JSON (update_hpc_target_deployment_info trap function)
-# MODULE_USAGE_INSTRUCTIONS
-export MODULE_USAGE_INSTRUCTIONS="module use $ALL_MODULES_DIR
-module load $MODULE_NAME/$MODULE_VERSION"
-# ENV_LOCK
-export ENV_LOCK=$(cat "$ENV_LOCK_FILE_PATH")
+### SET ACTIVE VERSION
+# Set the version as active in the versions file
+# Only for STABLE modules for PRODUCTION
+if [[ "$MODULE_TYPE" == STABLE ]] && [[ "$DEPLOYMENT_STAGE" == PRODUCTION ]]; then
+    update_version_state active
+fi
 
 ### RUN DEPLOYMENT POST_SCRIPT
 deployment_post_script=$(
