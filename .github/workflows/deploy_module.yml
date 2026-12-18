@@ -87,15 +87,49 @@ jobs:
             exit 1
           fi
   
-  approval-for-production-deployment:
-    name: Approval for production deployment
+  parse_changed_files:
+    name: Parse changed files
     runs-on: ubuntu-latest
-    environment: production
     needs: sanity_checks
-    if: inputs.production == true
+    outputs:
+      review: ${{ steps.changed-files.outputs.review }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Parse changed files
+        id: changed-files
+        uses: $/.github/actions/parse_changed_files
+    
+  # If a review is require, we log information to help the reviewer understand what is being deployed
+  log_information:
+    name: Log information
+    runs-on: ubuntu-latest
+    needs: parse_changed_files
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      VERSION: ${{ inputs.version }}
+    if: needs.parse_changed_files.outputs.review == 'true'
+    steps:
+      - name: Log information
+        run: |
+          echo '::notice::Workflow run from branch: ${{ github.ref_name }}'
+          echo "::notice::Module to be released: $ENVIRONMENT/$VERSION"
+          echo "Environment: ${{ inputs.environment }}"
+          echo "Version: ${{ inputs.version }}"
+          echo "Staging: ${{ inputs.staging }}"
+          echo "Production: ${{ inputs.production }}"
+          echo "Is stable: ${{ inputs.is_stable }}"
+
+  deployment-review:
+    name: Review for the deployment
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.production == 'true' && 'production' || 'review' }}
+    needs: [sanity_checks, parse_changed_files]
+    if: ${{ inputs.production == 'true' || needs.parse_changed_files.outputs.review == 'true' }}
     steps:
       - name: Approval granted
         run: echo "Production deployment approved."
+        
 
   get-date:
     name: Get current date
@@ -160,11 +194,11 @@ jobs:
   deploy:
     needs: 
       - sanity_checks
-      - approval-for-production-deployment
+      - deployment-review
       - get-date
       - get-hpc-targets
     runs-on: ubuntu-latest
-    # Run also if approval-for-production-deployment is skipped (inputs.production is false)
+    # Run also if deployment-review is skipped
     # but don't run if any job fails or the workflow gets cancelled
     if: always() && !failure() && !cancelled()
     concurrency:
