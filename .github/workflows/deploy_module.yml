@@ -145,15 +145,59 @@ jobs:
             echo "is_staff=false" >> "$GITHUB_OUTPUT"
           fi
 
+  check-if-needing-review:
+    name: Check if a review is needed
+    runs-on: ubuntu-latest
+    needs: [sanity_checks, parse_changed_files, check_staff]
+    outputs:
+      needs-review: ${{ steps.check.outputs.needs-review }}
+      review-environment: ${{ steps.check.outputs.review-environment }}
+    env:
+      PRODUCTION: ${{ inputs.production }}
+      FILES_NEED_REVIEW: ${{ needs.parse_changed_files.outputs.review }}
+      IS_STAFF: ${{ needs.check_staff.outputs.is_staff }}
+    steps:
+      - name: Check if a review is needed
+        id: check
+        run: |
+          needs_review=false
+          review_environment=review
+          reasons=()
+
+          # Production deployments always need a review, in the `production` environment
+          if [[ "$PRODUCTION" == true ]]; then
+            needs_review=true
+            review_environment=production
+            reasons+=("deployment to production")
+          fi
+
+          if [[ "$FILES_NEED_REVIEW" == true ]]; then
+            needs_review=true
+            reasons+=("changes involve files that need a review")
+          fi
+
+          if [[ "$IS_STAFF" != true ]]; then
+            needs_review=true
+            reasons+=("workflow triggered by a user who is not ACCESS-NRI staff")
+          fi
+
+          if [[ "$needs_review" == true ]]; then
+            echo "::notice::Review needed. Reason(s): $(IFS=';'; echo "${reasons[*]}")"
+          else
+            echo "No review needed."
+          fi
+          echo "needs-review=$needs_review" >> "$GITHUB_OUTPUT"
+          echo "review-environment=$review_environment" >> "$GITHUB_OUTPUT"
+
   # If a review is required, we log information to help the reviewer understand what is being deployed
   log_information:
     name: Log information
     runs-on: ubuntu-latest
-    needs: [parse_changed_files, check_staff]
+    needs: check-if-needing-review
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       VERSION: ${{ inputs.version }}
-    if: needs.parse_changed_files.outputs.review == 'true' || needs.check_staff.outputs.is_staff != 'true'
+    if: needs.check-if-needing-review.outputs.needs-review == 'true'
     steps:
       - name: Log information
         run: |
@@ -168,11 +212,9 @@ jobs:
   deployment-review:
     name: Review for the deployment
     runs-on: ubuntu-latest
-    environment: ${{ inputs.production && 'production' || 'review' }}
-    needs: [sanity_checks, parse_changed_files, check_staff]
-    # A review is required for production deployments, for changes involving files that need a review,
-    # and for any workflow triggered by a user who is not part of the ACCESS-NRI staff.
-    if: ${{ inputs.production || needs.parse_changed_files.outputs.review == 'true' || needs.check_staff.outputs.is_staff != 'true' }}
+    environment: ${{ needs.check-if-needing-review.outputs.review-environment }}
+    needs: check-if-needing-review
+    if: needs.check-if-needing-review.outputs.needs-review == 'true'
     steps:
       - name: Approval granted
         run: echo "Production deployment approved."
@@ -241,7 +283,7 @@ jobs:
   deploy:
     needs: 
       - sanity_checks
-      - check_staff
+      - check-if-needing-review
       - deployment-review
       - get-date
       - get-hpc-targets
