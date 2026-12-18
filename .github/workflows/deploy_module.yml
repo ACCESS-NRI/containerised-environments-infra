@@ -100,15 +100,60 @@ jobs:
         id: changed-files
         uses: $/.github/actions/parse_changed_files
     
-  # If a review is require, we log information to help the reviewer understand what is being deployed
+  # Check whether the user that triggered the workflow is a member of the ACCESS-NRI `Staff` team.
+  # If they are not, a review is required before deploying.
+  # This job fails (rather than reporting "not staff") if the membership check cannot be performed,
+  # so that the deployment is never run unreviewed because of an API or token error.
+  check_staff:
+    name: Check ACCESS-NRI staff membership
+    runs-on: ubuntu-latest
+    needs: sanity_checks
+    outputs:
+      is_staff: ${{ steps.check-staff.outputs.is_staff }}
+    env:
+      # Token with `read:org` scope, needed to read the org team membership
+      # (the default GITHUB_TOKEN cannot do this).
+      GH_TOKEN: ${{ secrets.ORG_MEMBERS_READ_TOKEN }}
+      ORG: ACCESS-NRI
+      TEAM_SLUG: staff
+      # The user that pushed the commit that triggered this workflow
+      ACTOR: ${{ github.actor }}
+    steps:
+      - name: Check team membership
+        id: check-staff
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::The ORG_MEMBERS_READ_TOKEN secret is not available. Cannot check staff membership."
+            exit 1
+          fi
+          endpoint="orgs/$ORG/teams/$TEAM_SLUG/memberships/$ACTOR"
+          # A 404 means the user is not a member of the team. Any other error is a failure.
+          if response=$(gh api "$endpoint" --jq '.state' 2>&1); then
+            state="$response"
+          elif [[ "$response" == *"HTTP 404"* ]]; then
+            state="none"
+          else
+            echo "::error::Could not check membership of '$ACTOR' in $ORG/$TEAM_SLUG: $response"
+            exit 1
+          fi
+
+          if [[ "$state" == active ]]; then
+            echo "The committer '$ACTOR' is a member of the $ORG/$TEAM_SLUG team."
+            echo "is_staff=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The committer '$ACTOR' is not an active member of the $ORG/$TEAM_SLUG team. A deployment review is required."
+            echo "is_staff=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # If a review is required, we log information to help the reviewer understand what is being deployed
   log_information:
     name: Log information
     runs-on: ubuntu-latest
-    needs: parse_changed_files
+    needs: [parse_changed_files, check_staff]
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       VERSION: ${{ inputs.version }}
-    if: needs.parse_changed_files.outputs.review == 'true'
+    if: needs.parse_changed_files.outputs.review == 'true' || needs.check_staff.outputs.is_staff != 'true'
     steps:
       - name: Log information
         run: |
@@ -123,9 +168,11 @@ jobs:
   deployment-review:
     name: Review for the deployment
     runs-on: ubuntu-latest
-    environment: ${{ inputs.production == 'true' && 'production' || 'review' }}
-    needs: [sanity_checks, parse_changed_files]
-    if: ${{ inputs.production == 'true' || needs.parse_changed_files.outputs.review == 'true' }}
+    environment: ${{ inputs.production && 'production' || 'review' }}
+    needs: [sanity_checks, parse_changed_files, check_staff]
+    # A review is required for production deployments, for changes involving files that need a review,
+    # and for any workflow triggered by a user who is not part of the ACCESS-NRI staff.
+    if: ${{ inputs.production || needs.parse_changed_files.outputs.review == 'true' || needs.check_staff.outputs.is_staff != 'true' }}
     steps:
       - name: Approval granted
         run: echo "Production deployment approved."
@@ -194,6 +241,7 @@ jobs:
   deploy:
     needs: 
       - sanity_checks
+      - check_staff
       - deployment-review
       - get-date
       - get-hpc-targets
