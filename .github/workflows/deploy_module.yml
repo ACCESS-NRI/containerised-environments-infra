@@ -152,6 +152,7 @@ jobs:
     outputs:
       needs-review: ${{ steps.check.outputs.needs-review }}
       review-environment: ${{ steps.check.outputs.review-environment }}
+      review-reasons: ${{ steps.check.outputs.review-reasons }}
     env:
       PRODUCTION: ${{ inputs.production }}
       FILES_NEED_REVIEW: ${{ needs.parse_changed_files.outputs.review }}
@@ -181,33 +182,156 @@ jobs:
             reasons+=("workflow triggered by a user who is not ACCESS-NRI staff")
           fi
 
+          review_reasons=
+          if [[ ${#reasons[@]} -gt 0 ]]; then
+            printf -v review_reasons '%s; ' "${reasons[@]}"
+            review_reasons=${review_reasons%; }
+          fi
+
           if [[ "$needs_review" == true ]]; then
-            echo "::notice::Review needed. Reason(s): $(IFS=';'; echo "${reasons[*]}")"
+            echo "Review needed. Reason(s): $review_reasons"
           else
             echo "No review needed."
           fi
           echo "needs-review=$needs_review" >> "$GITHUB_OUTPUT"
           echo "review-environment=$review_environment" >> "$GITHUB_OUTPUT"
+          echo "review-reasons=$review_reasons" >> "$GITHUB_OUTPUT"
 
-  # If a review is required, we log information to help the reviewer understand what is being deployed
+  # If a review is required, we log information to help the reviewer understand what is being deployed,
+  # how, and whether the deployment looks legitimate and safe.
   log_information:
     name: Log information
     runs-on: ubuntu-latest
-    needs: check-if-needing-review
+    needs: [check-if-needing-review, get-hpc-targets]
+    if: needs.check-if-needing-review.outputs.needs-review == 'true'
     env:
+      GH_TOKEN: ${{ github.token }}
+
       ENVIRONMENT: ${{ inputs.environment }}
       VERSION: ${{ inputs.version }}
-    if: needs.check-if-needing-review.outputs.needs-review == 'true'
+      STAGING: ${{ inputs.staging }}
+      PRODUCTION: ${{ inputs.production }}
+      IS_STABLE: ${{ inputs.is_stable }}
+      HPC_TARGETS: ${{ needs.get-hpc-targets.outputs.hpc-targets }}
+      REVIEW_ENV: ${{ needs.check-if-needing-review.outputs.review-environment }}
+      REVIEW_REASONS: ${{ needs.check-if-needing-review.outputs.review-reasons }}
+      EVENT_NAME: ${{ github.event_name }}
+      ACTOR: ${{ github.actor }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      REPO: ${{ github.repository }}
+      SERVER_URL: ${{ github.server_url }}
+      REF: ${{ github.ref }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      MAX_FILES: 40
+      SENSITIVE_REGEX: '^(\.github/|infrastructure/|defaults/)|/overrides/'
     steps:
       - name: Log information
         run: |
-          echo '::notice::Workflow run from branch: ${{ github.ref_name }}'
-          echo "::notice::Module to be released: $ENVIRONMENT/$VERSION"
-          echo "Environment: ${{ inputs.environment }}"
-          echo "Version: ${{ inputs.version }}"
-          echo "Staging: ${{ inputs.staging }}"
-          echo "Production: ${{ inputs.production }}"
-          echo "Is stable: ${{ inputs.is_stable }}"
+          set -uo pipefail
+
+          # Escape a string so it can be used as the message of a workflow command
+          escape() {
+            local s="$1"
+            s="${s//'%'/'%25'}"
+            s="${s//$'\r'/'%0D'}"
+            s="${s//$'\n'/'%0A'}"
+            printf '%s' "$s"
+          }
+          msg=
+          add() { msg+="$*"$'\n'; }
+
+          # ---- Commit and changed files ----
+          commit_json=$(gh api "repos/$REPO/commits/$SHA" 2>/dev/null || echo '{}')
+          commit_author=$(jq -r '"\(.commit.author.name // "unknown") (@\(.author.login // "no linked GitHub user"))"' <<< "$commit_json")
+          commit_subject=$(jq -r '(.commit.message // "unknown") | split("\n")[0]' <<< "$commit_json")
+          commit_verified=$(jq -r '.commit.verification.verified | if . == null then "unknown" else tostring end' <<< "$commit_json")
+
+          if [[ -n "$PR_NUMBER" ]]; then
+            # All the changes in the PR
+            changed_files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" \
+              --jq '.[] | "\(.status) \(.filename)"' 2>/dev/null || true)
+            diff_url="$PR_URL/files"
+          else
+            # Only the changes in the commit
+            changed_files=$(jq -r '.files[]? | "\(.status) \(.filename)"' <<< "$commit_json")
+            diff_url="$SERVER_URL/$REPO/commit/$SHA"
+          fi
+          n_files=$(grep -c . <<< "$changed_files" || true)
+          sensitive_files=$(
+            while read -r status file; do
+              [[ -n "$file" && "$file" =~ $SENSITIVE_REGEX ]] && echo "$status $file"
+            done <<< "$changed_files"
+          )
+
+          # ---- Message ----
+          add "REVIEW NEEDED in the '$REVIEW_ENV' environment."
+          add "Reason(s): $REVIEW_REASONS"
+          add ""
+          add "== What is being deployed =="
+          add "Module:         $ENVIRONMENT/$VERSION ($([[ "$IS_STABLE" == true ]] && echo STABLE || echo DEVELOPMENT))"
+          add "To STAGING:     $STAGING"
+          add "To PRODUCTION:  $PRODUCTION"
+          add "HPC targets:    $HPC_TARGETS"
+          add ""
+          add "== Who and how it was triggered =="
+          add "Event:          $EVENT_NAME"
+          add "Actor:          @$ACTOR"
+          if [[ "$TRIGGERING_ACTOR" != "$ACTOR" ]]; then
+            add "Re-run by:      @$TRIGGERING_ACTOR (run attempt $RUN_ATTEMPT). The code and actor are from the original run."
+          fi
+          add "Workflow run:   $RUN_URL"
+          add ""
+          add "== Code being deployed =="
+          add "Ref:            $REF"
+          if [[ -z "$PR_NUMBER" && "$REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            add "WARNING: this run is NOT from the default branch ($DEFAULT_BRANCH)."
+          fi
+          add "Commit:         $SHA"
+          add "Commit URL:     $SERVER_URL/$REPO/commit/$SHA"
+          add "Commit author:  $commit_author"
+          add "Commit message: $commit_subject"
+          add "Signature verified: $commit_verified"
+          if [[ -n "$PR_NUMBER" ]]; then
+            add ""
+            add "== Pull request =="
+            add "PR:             #$PR_NUMBER ${PR_TITLE//$'\n'/ }"
+            add "PR URL:         $PR_URL"
+            add "PR author:      @$PR_AUTHOR"
+            add "Branches:       $PR_HEAD_REPO:$PR_HEAD_REF -> $PR_BASE_REF"
+            if [[ "$PR_HEAD_REPO" != "$REPO" ]]; then
+              add "WARNING: the PR comes from a FORK ($PR_HEAD_REPO)."
+            fi
+          fi
+          add ""
+          add "== Changed files ($n_files) =="
+          if [[ "$n_files" -gt 0 ]]; then
+            while IFS= read -r line; do add "$line"; done < <(head -n "$MAX_FILES" <<< "$changed_files")
+            if [[ "$n_files" -gt "$MAX_FILES" ]]; then
+              add "... and $((n_files - MAX_FILES)) more"
+            fi
+          else
+            add "(could not retrieve the list of changed files)"
+          fi
+          if [[ -n "$sensitive_files" ]]; then
+            add ""
+            add "WARNING: files that can change how the deployment runs were changed (the workflow/actions run"
+            add "as defined in this commit, including this review logic). Review these carefully:"
+            while IFS= read -r line; do add "$line"; done <<< "$sensitive_files"
+          fi
+          add ""
+          add "Full diff: $diff_url"
+
+          echo "::notice title=Deployment review information::$(escape "$msg")"
 
   deployment-review:
     name: Review for the deployment
