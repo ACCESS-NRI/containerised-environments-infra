@@ -28,6 +28,9 @@ outputs:
   stable_envs_files:
     value: ${{ steps.set-outputs.outputs.stable_envs_files }}
     description: A JSON Array of the changed stable environment definition file
+  review:
+    value: ${{ steps.set-outputs.outputs.review }}
+    description: Whether any files for which a review is needed were changed
 runs:
   using: "composite"
   steps:
@@ -48,6 +51,7 @@ runs:
         DEV_ENVS_FILES: ${{ steps.changed-files.outputs.dev_envs_files }}
         STABLE_ENVS: ${{ steps.changed-files.outputs.stable_envs }}
         STABLE_ENVS_FILES: ${{ steps.changed-files.outputs.stable_envs_files }}
+        REVIEW: ${{ steps.changed-files.outputs.review }}
       shell: bash
       run: |
         echo "deployment=$DEPLOYMENT" >> $GITHUB_OUTPUT
@@ -56,3 +60,4 @@ runs:
         echo "dev_envs_files=$DEV_ENVS_FILES" >> $GITHUB_OUTPUT
         echo "stable_envs=$STABLE_ENVS" >> $GITHUB_OUTPUT
         echo "stable_envs_files=$STABLE_ENVS_FILES" >> $GITHUB_OUTPUT
+        echo "review=$REVIEW" >> $GITHUB_OUTPUT

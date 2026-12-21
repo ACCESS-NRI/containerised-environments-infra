@@ -1,5 +1,5 @@
 # Files that if changed should trigger a deployment
-deployment:
+deployment: &deployment
   - '{infrastructure,environments,defaults,.github/actions}/**'
   - '!infrastructure/jinja2_templates/**'
   - '!defaults/container/**'
@@ -17,3 +17,8 @@ dev_envs:
 stable_envs:
   - 'environments/**'
   - '!environments/*/environment_dev.yml'
+# Files for which a review is needed
+review:
+  - *deployment
+  - '!environments/*/environment_dev.yml'
+  - '!environments/*/environment.yml'

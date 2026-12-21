@@ -87,15 +87,262 @@ jobs:
             exit 1
           fi
   
-  approval-for-production-deployment:
-    name: Approval for production deployment
+  parse_changed_files:
+    name: Parse changed files
     runs-on: ubuntu-latest
-    environment: production
     needs: sanity_checks
-    if: inputs.production == true
+    outputs:
+      review: ${{ steps.changed-files.outputs.review }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Parse changed files
+        id: changed-files
+        uses: $/.github/actions/parse_changed_files
+    
+  # Check whether the user that triggered the workflow is a member of the ACCESS-NRI `Staff` team.
+  # If they are not, a review is required before deploying.
+  # This job fails (rather than reporting "not staff") if the membership check cannot be performed,
+  # so that the deployment is never run unreviewed because of an API or token error.
+  check_staff:
+    name: Check ACCESS-NRI staff membership
+    runs-on: ubuntu-latest
+    needs: sanity_checks
+    outputs:
+      is_staff: ${{ steps.check-staff.outputs.is_staff }}
+    env:
+      # Token with `read:org` scope, needed to read the org team membership
+      # (the default GITHUB_TOKEN cannot do this).
+      GH_TOKEN: ${{ secrets.ORG_MEMBERS_READ_TOKEN }}
+      ORG: ACCESS-NRI
+      TEAM_SLUG: staff
+      # The user that pushed the commit that triggered this workflow
+      ACTOR: ${{ github.actor }}
+    steps:
+      - name: Check team membership
+        id: check-staff
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::The ORG_MEMBERS_READ_TOKEN secret is not available. Cannot check staff membership."
+            exit 1
+          fi
+          endpoint="orgs/$ORG/teams/$TEAM_SLUG/memberships/$ACTOR"
+          # A 404 means the user is not a member of the team. Any other error is a failure.
+          if response=$(gh api "$endpoint" --jq '.state' 2>&1); then
+            state="$response"
+          elif [[ "$response" == *"HTTP 404"* ]]; then
+            state="none"
+          else
+            echo "::error::Could not check membership of '$ACTOR' in $ORG/$TEAM_SLUG: $response"
+            exit 1
+          fi
+
+          if [[ "$state" == active ]]; then
+            echo "The committer '$ACTOR' is a member of the $ORG/$TEAM_SLUG team."
+            echo "is_staff=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The committer '$ACTOR' is not an active member of the $ORG/$TEAM_SLUG team. A deployment review is required."
+            echo "is_staff=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check-if-needing-review:
+    name: Check if a review is needed
+    runs-on: ubuntu-latest
+    needs: [sanity_checks, parse_changed_files, check_staff]
+    outputs:
+      needs-review: ${{ steps.check.outputs.needs-review }}
+      review-environment: ${{ steps.check.outputs.review-environment }}
+      review-reasons: ${{ steps.check.outputs.review-reasons }}
+    env:
+      PRODUCTION: ${{ inputs.production }}
+      FILES_NEED_REVIEW: ${{ needs.parse_changed_files.outputs.review }}
+      IS_STAFF: ${{ needs.check_staff.outputs.is_staff }}
+    steps:
+      - name: Check if a review is needed
+        id: check
+        run: |
+          needs_review=false
+          review_environment=review
+          reasons=()
+
+          # Production deployments always need a review, in the `production` environment
+          if [[ "$PRODUCTION" == true ]]; then
+            needs_review=true
+            review_environment=production
+            reasons+=("deployment to production")
+          fi
+
+          if [[ "$FILES_NEED_REVIEW" == true ]]; then
+            needs_review=true
+            reasons+=("changes involve files that need a review")
+          fi
+
+          if [[ "$IS_STAFF" != true ]]; then
+            needs_review=true
+            reasons+=("workflow triggered by a user who is not ACCESS-NRI staff")
+          fi
+
+          review_reasons=
+          if [[ ${#reasons[@]} -gt 0 ]]; then
+            printf -v review_reasons '%s; ' "${reasons[@]}"
+            review_reasons=${review_reasons%; }
+          fi
+
+          if [[ "$needs_review" == true ]]; then
+            echo "Review needed. Reason(s): $review_reasons"
+          else
+            echo "No review needed."
+          fi
+          echo "needs-review=$needs_review" >> "$GITHUB_OUTPUT"
+          echo "review-environment=$review_environment" >> "$GITHUB_OUTPUT"
+          echo "review-reasons=$review_reasons" >> "$GITHUB_OUTPUT"
+
+  # If a review is required, we log information to help the reviewer understand what is being deployed,
+  # how, and whether the deployment looks legitimate and safe.
+  log_information:
+    name: Log information
+    runs-on: ubuntu-latest
+    needs: [check-if-needing-review, get-hpc-targets]
+    if: needs.check-if-needing-review.outputs.needs-review == 'true'
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+      ENVIRONMENT: ${{ inputs.environment }}
+      VERSION: ${{ inputs.version }}
+      STAGING: ${{ inputs.staging }}
+      PRODUCTION: ${{ inputs.production }}
+      IS_STABLE: ${{ inputs.is_stable }}
+      HPC_TARGETS: ${{ needs.get-hpc-targets.outputs.hpc-targets }}
+      REVIEW_ENV: ${{ needs.check-if-needing-review.outputs.review-environment }}
+      REVIEW_REASONS: ${{ needs.check-if-needing-review.outputs.review-reasons }}
+      EVENT_NAME: ${{ github.event_name }}
+      ACTOR: ${{ github.actor }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      REPO: ${{ github.repository }}
+      SERVER_URL: ${{ github.server_url }}
+      REF: ${{ github.ref }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      MAX_FILES: 40
+      SENSITIVE_REGEX: '^(\.github/|infrastructure/|defaults/)|/overrides/'
+    steps:
+      - name: Log information
+        run: |
+          set -uo pipefail
+
+          # Escape a string so it can be used as the message of a workflow command
+          escape() {
+            local s="$1"
+            s="${s//'%'/'%25'}"
+            s="${s//$'\r'/'%0D'}"
+            s="${s//$'\n'/'%0A'}"
+            printf '%s' "$s"
+          }
+          msg=
+          add() { msg+="$*"$'\n'; }
+
+          # ---- Commit and changed files ----
+          commit_json=$(gh api "repos/$REPO/commits/$SHA" 2>/dev/null || echo '{}')
+          commit_author=$(jq -r '"\(.commit.author.name // "unknown") (@\(.author.login // "no linked GitHub user"))"' <<< "$commit_json")
+          commit_subject=$(jq -r '(.commit.message // "unknown") | split("\n")[0]' <<< "$commit_json")
+          commit_verified=$(jq -r '.commit.verification.verified | if . == null then "unknown" else tostring end' <<< "$commit_json")
+
+          if [[ -n "$PR_NUMBER" ]]; then
+            # All the changes in the PR
+            changed_files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" \
+              --jq '.[] | "\(.status) \(.filename)"' 2>/dev/null || true)
+            diff_url="$PR_URL/files"
+          else
+            # Only the changes in the commit
+            changed_files=$(jq -r '.files[]? | "\(.status) \(.filename)"' <<< "$commit_json")
+            diff_url="$SERVER_URL/$REPO/commit/$SHA"
+          fi
+          n_files=$(grep -c . <<< "$changed_files" || true)
+          sensitive_files=$(
+            while read -r status file; do
+              [[ -n "$file" && "$file" =~ $SENSITIVE_REGEX ]] && echo "$status $file"
+            done <<< "$changed_files"
+          )
+
+          # ---- Message ----
+          add "REVIEW NEEDED in the '$REVIEW_ENV' environment."
+          add "Reason(s): $REVIEW_REASONS"
+          add ""
+          add "== What is being deployed =="
+          add "Module:         $ENVIRONMENT/$VERSION ($([[ "$IS_STABLE" == true ]] && echo STABLE || echo DEVELOPMENT))"
+          add "To STAGING:     $STAGING"
+          add "To PRODUCTION:  $PRODUCTION"
+          add "HPC targets:    $HPC_TARGETS"
+          add ""
+          add "== Who and how it was triggered =="
+          add "Event:          $EVENT_NAME"
+          add "Actor:          @$ACTOR"
+          if [[ "$TRIGGERING_ACTOR" != "$ACTOR" ]]; then
+            add "Re-run by:      @$TRIGGERING_ACTOR (run attempt $RUN_ATTEMPT). The code and actor are from the original run."
+          fi
+          add "Workflow run:   $RUN_URL"
+          add ""
+          add "== Code being deployed =="
+          add "Ref:            $REF"
+          if [[ -z "$PR_NUMBER" && "$REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            add "WARNING: this run is NOT from the default branch ($DEFAULT_BRANCH)."
+          fi
+          add "Commit:         $SHA"
+          add "Commit URL:     $SERVER_URL/$REPO/commit/$SHA"
+          add "Commit author:  $commit_author"
+          add "Commit message: $commit_subject"
+          add "Signature verified: $commit_verified"
+          if [[ -n "$PR_NUMBER" ]]; then
+            add ""
+            add "== Pull request =="
+            add "PR:             #$PR_NUMBER ${PR_TITLE//$'\n'/ }"
+            add "PR URL:         $PR_URL"
+            add "PR author:      @$PR_AUTHOR"
+            add "Branches:       $PR_HEAD_REPO:$PR_HEAD_REF -> $PR_BASE_REF"
+            if [[ "$PR_HEAD_REPO" != "$REPO" ]]; then
+              add "WARNING: the PR comes from a FORK ($PR_HEAD_REPO)."
+            fi
+          fi
+          add ""
+          add "== Changed files ($n_files) =="
+          if [[ "$n_files" -gt 0 ]]; then
+            while IFS= read -r line; do add "$line"; done < <(head -n "$MAX_FILES" <<< "$changed_files")
+            if [[ "$n_files" -gt "$MAX_FILES" ]]; then
+              add "... and $((n_files - MAX_FILES)) more"
+            fi
+          else
+            add "(could not retrieve the list of changed files)"
+          fi
+          if [[ -n "$sensitive_files" ]]; then
+            add ""
+            add "WARNING: files that can change how the deployment runs were changed (the workflow/actions run"
+            add "as defined in this commit, including this review logic). Review these carefully:"
+            while IFS= read -r line; do add "$line"; done <<< "$sensitive_files"
+          fi
+          add ""
+          add "Full diff: $diff_url"
+
+          echo "::notice title=Deployment review information::$(escape "$msg")"
+
+  deployment-review:
+    name: Review for the deployment
+    runs-on: ubuntu-latest
+    environment: ${{ needs.check-if-needing-review.outputs.review-environment }}
+    needs: check-if-needing-review
+    if: needs.check-if-needing-review.outputs.needs-review == 'true'
     steps:
       - name: Approval granted
         run: echo "Production deployment approved."
+        
 
   get-date:
     name: Get current date
@@ -160,11 +407,12 @@ jobs:
   deploy:
     needs: 
       - sanity_checks
-      - approval-for-production-deployment
+      - check-if-needing-review
+      - deployment-review
       - get-date
       - get-hpc-targets
     runs-on: ubuntu-latest
-    # Run also if approval-for-production-deployment is skipped (inputs.production is false)
+    # Run also if deployment-review is skipped
     # but don't run if any job fails or the workflow gets cancelled
     if: always() && !failure() && !cancelled()
     concurrency:
