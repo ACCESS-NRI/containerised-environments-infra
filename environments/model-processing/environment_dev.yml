@@ -9,7 +9,7 @@ dependencies:
   - mule
   - xarray
   - pip:
-    - git+https://github.com/access-nri/um2nc.git@267-regional-latlon-fix
+    - git+https://github.com/access-nri/um2nc.git@102-rotated-grid
     - git+https://github.com/access-nri/umfile_utils.git@main
     - git+https://github.com/ACCESS-NRI/splitnc.git@main
     - git+https://github.com/ACCESS-NRI/addmeta.git@master
