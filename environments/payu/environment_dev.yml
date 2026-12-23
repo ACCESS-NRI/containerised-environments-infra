@@ -17,7 +17,7 @@ dependencies:
   - netcdf4=*=nompi_*
   - pytest
   - um2nc<2
-  - xarray
+  - xarray 
   - accessnri::yamanifest
   - pip:
     - git+https://github.com/payu-org/payu.git@master
