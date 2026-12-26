@@ -45,7 +45,7 @@ jobs:
     needs: [set_version]
     uses: $/.github/workflows/deploy_module.yml
     with:
-      environment: "${{ inputs.environment }}"
+      name: "${{ inputs.environment }}"
       version: "${{ needs.set_version.outputs.version }}"
       staging: true
       production: true

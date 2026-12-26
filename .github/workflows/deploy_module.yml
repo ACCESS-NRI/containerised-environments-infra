@@ -1,12 +1,12 @@
-name: Deploy containerised environment
+name: Deploy containerised module
 description: |
-  Deploy a containerised environment to the HPC system.
+  Deploy, delete or update a containerised environment module to HPC systems.
 on:
   workflow_call:
     inputs:
-      environment:
+      name:
         description: |
-          Name of the environment to deploy. 
+          Name of the module to deploy. 
           Must match a subfolder name under this repository's `environments/` directory.
         required: true
         type: string
@@ -19,21 +19,27 @@ on:
         type: string
       staging:
         description: |
-          Deploy the environment to the STAGING directory.
+          Deploy the module to the STAGING directory.
           Default is true.
         type: boolean
-        required: false
-        default: true
+        required: true
       production:
         description: |
-          Deploy the environment module to the PRODUCTION directory.
+          Deploy the module module to the PRODUCTION directory.
+          If true, staging deployment will also be performed.
           Default is false.
         type: boolean
-        required: false
+        required: true
+      delete:
+        description: |
+          If true, all staging modules related to the PR will be deleted.
+          Default is false.
+        type: boolean
         default: false
+        required: false
       is_stable:
         description: |
-            true for STABLE environments, false for DEVELOPMENT environments.
+            true for STABLE modules, false for DEVELOPMENT modules.
             Default is false.
         type: boolean
         default: false
@@ -47,22 +53,22 @@ jobs:
       STAGING: ${{ inputs.staging }}
       PRODUCTION: ${{ inputs.production }}
       VERSION: ${{ inputs.version }}
-      ENVIRONMENT: ${{ inputs.environment }}
+      NAME: ${{ inputs.name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      # Inputs end up in shell code on the HPC, so only allow safe characters
-      - name: Validate environment and version inputs
+      # "name" and "version" inputs end up in shell code on the HPC, so only allow safe characters
+      - name: Validate name and version inputs
         env:
           SAFE_REGEX: ${{ vars.SAFE_REGEX }}
         run: |
-          if [[ ! "$ENVIRONMENT" =~ $SAFE_REGEX ]]; then
-            echo "::error::Environment name not valid: $ENVIRONMENT. It must match the regex pattern: $SAFE_REGEX"
+          if [[ ! "$NAME" =~ $SAFE_REGEX ]]; then
+            echo "::error::Module name not valid: $NAME. It must match the regex pattern: $SAFE_REGEX"
             exit 1
           fi
-          if [[ ! -d "environments/$ENVIRONMENT" ]]; then
-            echo "::error::Environment '$ENVIRONMENT' not found in this repo's 'environments/' directory."
+          if [[ ! -d "environments/$NAME" ]]; then
+            echo "::error::Module '$NAME' not found in this repo's 'environments/' directory."
             exit 1
           fi
           if [[ ! "$VERSION" =~ $SAFE_REGEX ]]; then
@@ -70,33 +76,17 @@ jobs:
             exit 1
           fi
 
-      # Check that if staging or production is true, then version must be provided
+      # Check that the version is provided if staging or production is true
       - name: Check version input  
         run: |
-          if [[ "$STAGING" == true || \
-             "$PRODUCTION" == true ]] && \
-             [[ "$VERSION" == dummy_version ]]; then
-            echo "::error::'version' input must be provided when at least one of 'staging', or 'production' is true."
+          if [[ "$STAGING" == true ]] && [[ "$VERSION" == dummy_version ]]; then
+            echo "::error::'version' input must be provided when 'staging' is true."
             exit 1
-          fi
-      # Check that if production is true, then staging must be true
-      - name: Check staging input
-        run: |
-          if [[ "$PRODUCTION" == true && "$STAGING" == false ]]; then
-            echo "::error::'staging' input must be true when 'production' is true."
+          elif [[ "$PRODUCTION" == true ]] && [[ "$VERSION" == dummy_version ]]; then
+            echo "::error::'version' input must be provided when 'production' is true."
             exit 1
           fi
   
-  approval-for-production-deployment:
-    name: Approval for production deployment
-    runs-on: ubuntu-latest
-    environment: production
-    needs: sanity_checks
-    if: inputs.production == true
-    steps:
-      - name: Approval granted
-        run: echo "Production deployment approved."
-
   get-date:
     name: Get current date
     runs-on: ubuntu-latest
@@ -114,48 +104,30 @@ jobs:
   # with a matrix strategy
   get-hpc-targets:
     runs-on: ubuntu-latest
+    needs: sanity_checks
     outputs:
       hpc-targets: ${{ steps.get-targets.outputs.hpc-targets }}
     env:
-      HPC_TARGETS_FILENAME: hpc_targets
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-      
       - name: Get HPC targets
         id: get-targets
-        env:
-          ENVIRONMENT: ${{ inputs.environment }}
-        run: |
-          # First check for a file in the overrides folder
-          hpc_targets_file="environments/$ENVIRONMENT/overrides/$HPC_TARGETS_FILENAME"
-          if [[ ! -f "$hpc_targets_file" ]]; then
-            hpc_targets_file="defaults/$HPC_TARGETS_FILENAME"
-            if [[ ! -f "$hpc_targets_file" ]]; then
-              echo "No HPC targets file found at '$hpc_targets_file'. Please provide one to specify the HPC targets for the deployment."
-              exit 1
-            fi
-          fi
-          # Get unique HPC targets from the file and set as output in JSON array format
-          targets=$(
-            jq -Rcs 'split("\n") | map(select(length > 0)) | map(ascii_downcase) | unique' "$hpc_targets_file"
-          )
-          echo "hpc-targets=$targets" >> $GITHUB_OUTPUT
-          echo "hpc-targets-file=$hpc_targets_file" >> $GITHUB_OUTPUT
+        uses: $/.github/actions/get_hpc_targets
+        with:
+          name: ${{ inputs.name }}
+          hpc_targets_filename: ${{ vars.HPC_TARGETS_FILENAME }}
+          token: ${{ secrets.REPO_CONTENT_READ_TOKEN }}
 
-      # Make sure that all HPC targets specified exist as GitHub Environments in the repository
-      - name: Sanity check on HPC targets
-        run: |
-          endpoint='repos/{owner}/{repo}/environments'
-          for target in $(echo "${{ steps.get-targets.outputs.hpc-targets }}" | jq -r '.[]'); do
-            if ! gh api "$endpoint/$target" &> /dev/null; then
-              msg="HPC target '$target' does not exist as a GitHub Environment in this repository. "
-              msg+="Please create a GitHub Environment with this name or remove it from the '${{ steps.get-targets.outputs.hpc-targets-file }}' file."
-              echo "::error::$msg"
-              exit 1
-            fi
-          done
+  approval-for-production-deployment:
+    name: Approval for production deployment
+    runs-on: ubuntu-latest
+    environment: production
+    needs: get-hpc-targets
+    # We want to run this job only for production deployments, so if inputs.production is true
+    if: inputs.production == true
+    steps:
+      - name: Approval granted
+        run: echo "Production deployment approved."
 
   deploy:
     needs: 
@@ -168,7 +140,7 @@ jobs:
     # but don't run if any job fails or the workflow gets cancelled
     if: always() && !failure() && !cancelled()
     concurrency:
-      group: "${{ matrix.hpc-target }}-${{ inputs.environment }}-${{ inputs.version }}"
+      group: "${{ matrix.hpc-target }}-${{ inputs.name }}-${{ inputs.version }}"
       cancel-in-progress: true
     strategy:
       matrix:
@@ -182,7 +154,7 @@ jobs:
       SINGULARITY_EXE: '${{ vars.SINGULARITY_EXE }}'
       JQ_EXE: '${{ vars.JQ_EXE }}'
       STABLE_PRODUCTION_BASE_DIR: '${{ vars.STABLE_PRODUCTION_BASE_DIR }}'
-      MODULE_NAME: '${{ inputs.environment }}'
+      MODULE_NAME: '${{ inputs.name }}'
       MODULE_VERSION: '${{ inputs.version }}'
       MODULE_TYPE: ${{ inputs.is_stable == true && 'STABLE' || 'DEVELOPMENT' }}
       HPC_TARGET: ${{ matrix.hpc-target }}
@@ -222,7 +194,7 @@ jobs:
           ssh-key-passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           token: ${{ secrets.REPO_CONTENT_READ_TOKEN }}
 
-      - name: Deploy staging environment
+      - name: Deploy staging module
         if: inputs.staging
         id: deploy-staging
         # The hpc SSH alias is set in the setup-ssh action called in the set_up_hpc_target action.
@@ -234,14 +206,13 @@ jobs:
             fi
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
-            # Set job name prefix
             export JOB_NAME_PREFIX=staging
-            # Set DEPLOYMENT_STAGE
             export DEPLOYMENT_STAGE=STAGING
+            export IS_DEPLOYMENT=true
             source "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
       
-      - name: Deploy production environment
+      - name: Deploy production module
         if: inputs.production
         id: deploy-production
         # The hpc SSH alias is set in the setup-ssh action called in the set_up_hpc_target action.
@@ -253,10 +224,9 @@ jobs:
             fi
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
-            # Set job name prefix
             export JOB_NAME_PREFIX=production
-            # Set DEPLOYMENT_STAGE
             export DEPLOYMENT_STAGE=PRODUCTION
+            export IS_DEPLOYMENT=true
             source "$INFRA_SCRIPTS_DIR/submit_pbs_job.sh" "$INFRA_SCRIPTS_DIR/build_and_deploy.sh"
           HPC_SSH_EOF
     
@@ -315,12 +285,11 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: ${{ env.DEPLOYMENT_INFO_JSON_ON_GH }}
-          name: deployment_info_${{ matrix.hpc-target }}_${{ inputs.environment }}_${{ inputs.version }}
+          name: deployment_info_${{ matrix.hpc-target }}_${{ inputs.name }}_${{ inputs.version }}
     
       - name: Delete staging files
-        # Delete staging files if we deploy to production, or if there are no deployments 
-        # (e.g., closed PR)
-        if: inputs.production == true || inputs.staging == false
+        # Delete staging files if inputs.delete is true or after production deployment
+        if: inputs.delete == true || inputs.production == true
         # The hpc SSH alias is set in the setup-ssh action called in the set_up_hpc_target action.
         run: |
           ssh hpc <<'HPC_SSH_EOF'
@@ -330,11 +299,8 @@ jobs:
             fi
             # GitHub runner environment export
             source '${{ env.GH_ENV_EXPORT_SCRIPT }}'
-            # Set DEPLOYMENT_STAGE
             export DEPLOYMENT_STAGE=STAGING
-            # Set IS_DEPLOYMENT
             export IS_DEPLOYMENT=false
-            # Delete staging files
             "$INFRA_SCRIPTS_DIR/delete_staging_files.sh" ${{ github.event.number }}
           HPC_SSH_EOF
     

@@ -1,0 +1,75 @@
+name: Get HPC Targets
+description: |
+  Take the HPC targets for the deployment from the hpc_targets file 
+  and place them in a JSON array to be used in the deployment job with a matrix strategy.
+
+inputs:
+  name:
+    description: |
+      The name of the module for which to get the HPC targets.
+    type: string
+    required: true
+  hpc_targets_filename:
+    description: |
+      The name of the file containing the HPC targets.
+    type: string
+    required: true
+  token:
+    description: "GitHub token with read permissions to this repository."
+    required: false
+    default: true
+outputs:
+  hpc-targets:
+    value: ${{ steps.get-targets.outputs.hpc-targets }}
+    description: JSON array of HPC targets for the deployment.
+  hpc-targets-file:
+    value: ${{ steps.get-targets.outputs.hpc-targets-file }}
+    description: The path to the file containing the HPC targets.
+runs:
+  using: "composite"
+  steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+    
+    # We check for the HPC targets file in the environments/<name>/overrides folder first,
+    # and if it doesn't exist, we check in the defaults folder.
+    - name: Get HPC targets
+      id: get-targets
+      env:
+        NAME: ${{ inputs.name }}
+        HPC_TARGETS_FILENAME: ${{ inputs.hpc_targets_filename }}
+      shell: bash
+      run: |
+        # First check for a file in the overrides folder
+        hpc_targets_file="environments/$NAME/overrides/$HPC_TARGETS_FILENAME"
+        if [[ ! -f "$hpc_targets_file" ]]; then
+          hpc_targets_file="defaults/$HPC_TARGETS_FILENAME"
+          if [[ ! -f "$hpc_targets_file" ]]; then
+            echo "No HPC targets file found at '$hpc_targets_file'. Please provide one to specify the HPC targets for the deployment."
+            exit 1
+          fi
+        fi
+        # Get unique HPC targets from the file and set as output in JSON array format
+        targets=$(
+          jq -Rcs 'split("\n") | map(select(length > 0)) | map(ascii_downcase) | unique' "$hpc_targets_file"
+        )
+        echo "hpc-targets=$targets" >> $GITHUB_OUTPUT
+        echo "hpc-targets-file=$hpc_targets_file" >> $GITHUB_OUTPUT
+
+    # Make sure that all HPC targets specified exist as GitHub Environments in the repository
+    - name: Sanity check on HPC targets
+      shell: bash
+      env:
+        HPC_TARGETS: ${{ steps.get-targets.outputs.hpc-targets }}
+        HPC_TARGETS_FILE: ${{ steps.get-targets.outputs.hpc-targets-file }}
+        GH_TOKEN: ${{ inputs.token || github.token }}
+      run: |
+        endpoint='repos/{owner}/{repo}/environments'
+        for target in $(echo "$HPC_TARGETS" | jq -r '.[]'); do
+          if ! gh api "$endpoint/$target" &> /dev/null; then
+            msg="HPC target '$target' does not exist as a GitHub Environment in this repository. "
+            msg+="Please create a GitHub Environment with this name or remove it from the hpc_targets file: $HPC_TARGETS_FILE"
+            echo "::error::$msg"
+            exit 1
+          fi
+        done

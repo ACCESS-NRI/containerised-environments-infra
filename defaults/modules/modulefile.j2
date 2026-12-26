@@ -1,8 +1,18 @@
-{#- This jinja2 template is rendered within the build_and_deploy.sh script -#}
+{#- 
+  This jinja2 template is rendered within the build_and_deploy.sh script.
+  This is the default modulefile that is deployed alongside the environment,
+  and it is called when the module is loaded.
+-#}
 #%Module1.0
 
+set module_fullname [module-info name]
+lassign [split $module_fullname /] module_name module_version
+
+# Add a description for the module
+module-whatis "Load the $module_name/$module_version containerised environment"
+
 # Prevent loading multiple versions of this module at the same time
-conflict {{ env["MODULE_NAME"] }}
+conflict $module_name
 
 # Prepend environment bin directory (where all launcher symlinks are located) to PATH
 prepend-path PATH {{ '{' }}{{ env["ENV_BIN_DIR"] }}{{ '}' }}
@@ -15,5 +25,5 @@ setenv CONDA_PREFIX {{ '{' }}{{ env["INTERNAL_ENV_DIR"] }}{{ '}' }}
 
 # Log info about module version loaded
 if {[module-info mode load]} {
-    puts stderr {Loaded module {{ env["MODULE_NAME"] }}/{{ env["MODULE_VERSION"] }}}
+    puts stderr "Loaded module $module_name/$module_version"
 }

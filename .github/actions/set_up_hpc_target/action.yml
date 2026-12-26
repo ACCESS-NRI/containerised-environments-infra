@@ -137,7 +137,7 @@ runs:
       shell: bash
       env:
         GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        TOKEN: ${{ inputs.token }}
+        TOKEN: ${{ inputs.token || github.token }}
       run: |
         ssh hpc << 'HPC_SSH_EOF'
           if [[ '${{ env.CONTAINERISED_ENVS_DEBUG }}' == 1 ]]; then

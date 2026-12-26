@@ -112,7 +112,7 @@ jobs:
         environment: ${{ fromJson(needs.get-environments.outputs.envs_to_deploy) }}
     uses: $/.github/workflows/deploy_module.yml
     with:
-      environment: "${{ matrix.environment }}"
+      name: "${{ matrix.environment }}"
       version: "${{ needs.set_version.outputs.version }}"
       staging: true
       production: true
@@ -129,7 +129,8 @@ jobs:
         environment: ${{ fromJson(needs.get-environments.outputs.envs_to_delete) }}
     uses: $/.github/workflows/deploy_module.yml
     with:
-      environment: "${{ matrix.environment }}"
-      staging: false
+      name: "${{ matrix.environment }}"
+      staging: false\
       production: false
+      delete: true
     secrets: inherit
