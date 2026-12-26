@@ -6,8 +6,7 @@
 # to ensure the exact versions (commit hashes) of pip-installed packages are captured.
 
 # Generate a temporary file for the lock file, and ensure it is removed on exit
-temp_env_lock_file=$(mktemp)
-register_exit_trap_cmd "rm -vf $temp_env_lock_file" $TRAP_PRIORITY_LAST
+temp_env_lock_file=$(mktemp_with_cleanup)
 
 # Generate the environment lock file
 "$MAMBA_EXE" env export \
@@ -72,5 +71,5 @@ if "$TEMP_ENV_DIR/bin/python3" -m pip --version &> /dev/null; then
     ' <("$TEMP_ENV_DIR/bin/python3" -m pip freeze) "$temp_env_lock_file" > "$ENV_LOCK_FILE_PATH"
 else
     # If pip is not installed, keep the lock file as $temp_env_lock_file.
-    mv "$temp_env_lock_file" "$ENV_LOCK_FILE_PATH"
+    mv -f "$temp_env_lock_file" "$ENV_LOCK_FILE_PATH"
 fi
